@@ -2106,6 +2106,15 @@ function start_diplomacy(){
 	bg.graphics.beginFill("rgba(0,0,0,0.85)").drawRect(0, 0, view_w, view_h);
 	container.addChild(bg);
 
+	// Calculate duration for display
+	var activePlayers = 0;
+	for (var i = 0; i < 8; i++) {
+		if (game.player[i].area_c > 0) {
+			activePlayers++;
+		}
+	}
+	var duration = Math.ceil(activePlayers / 3);
+
 	// Title
 	var title = new createjs.Text("DIPLOMACY", Math.floor(48*nume/deno)+"px Anton", "#ffffff");
 	title.textAlign = "center";
@@ -2114,7 +2123,7 @@ function start_diplomacy(){
 	container.addChild(title);
 
 	// Subtitle
-	var subtitle = new createjs.Text("Select a color to ally with (3 turns)", Math.floor(20*nume/deno)+"px Roboto", "#aaaaaa");
+	var subtitle = new createjs.Text("Select a color to ally with (" + duration + " turns)", Math.floor(20*nume/deno)+"px Roboto", "#aaaaaa");
 	subtitle.textAlign = "center";
 	subtitle.x = view_w/2;
 	subtitle.y = resize(130);
@@ -2266,8 +2275,19 @@ function click_diplomacy(){
 function propose_alliance_to_player(targetPlayer){
 	var currentPlayer = game.jun[game.ban];
 
-	// Propose alliance (3 turns, non-aggression)
-	var accepted = game.propose_alliance(currentPlayer, targetPlayer, "non_aggression", 3);
+	// Count active players
+	var activePlayers = 0;
+	for (var i = 0; i < 8; i++) {
+		if (game.player[i].area_c > 0) {
+			activePlayers++;
+		}
+	}
+
+	// Calculate duration: current players / 3, rounded up
+	var duration = Math.ceil(activePlayers / 3);
+
+	// Propose alliance (duration based on player count, non-aggression)
+	var accepted = game.propose_alliance(currentPlayer, targetPlayer, "non_aggression", duration);
 
 	playSound(accepted ? "snd_success" : "snd_fail");
 
@@ -2275,7 +2295,7 @@ function propose_alliance_to_player(targetPlayer){
 	game.diplomacy_used_round[currentPlayer] = game.current_round;
 
 	// Show result
-	show_alliance_result(targetPlayer, accepted);
+	show_alliance_result(targetPlayer, accepted, duration);
 
 	// Auto-close diplomacy after 2 seconds
 	setTimeout(function() {
@@ -2287,7 +2307,7 @@ function propose_alliance_to_player(targetPlayer){
 	}, 2000);
 }
 
-function show_alliance_result(targetPlayer, accepted){
+function show_alliance_result(targetPlayer, accepted, duration){
 	var diplomacy = stage.getChildByName("diplomacy_ui");
 	if( !diplomacy ) return;
 
@@ -2314,7 +2334,7 @@ function show_alliance_result(targetPlayer, accepted){
 	result.addChild(msg);
 
 	if( accepted ) {
-		var detail = new createjs.Text("(Non-aggression for 3 rounds)", Math.floor(18*nume/deno)+"px Roboto", "#ccffcc");
+		var detail = new createjs.Text("(Non-aggression for " + duration + " rounds)", Math.floor(18*nume/deno)+"px Roboto", "#ccffcc");
 		detail.textAlign = "center";
 		detail.textBaseline = "middle";
 		detail.y = resize(20);
