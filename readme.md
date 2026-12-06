@@ -100,7 +100,7 @@ Start it with the **AUTO-BATTLE** button on the title screen.
 
 *  **Setup:** every area starts with 2 dice. Before the first battle, you place your share of the remaining dice yourself, one click per die.
 *  **Your turn:** at the start of each turn you receive your supply: one die for each territory in your largest connected group, counted after the other players have moved. You place those dice, press FIGHT, and your attacks then run automatically.
-*  **Diplomacy:** still available while you are placing dice.
+*  **No diplomacy:** alliances are off in this mode, whatever the Alliances setting says.
 *  **Stalemates:** if 10 rounds pass with no capture, or 20 rounds pass with no player eliminated, sudden death begins. From then on, ties go to the attacker.
 
 ### Testing tools

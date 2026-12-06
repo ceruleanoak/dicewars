@@ -672,7 +672,8 @@ function draw_areadice(sn,area){
 ////////////////////////////////////////////////////
 
 function start_game(){
-	game.alliances_enabled = GameConfig.allowAlliances;
+	// No diplomacy in auto-battler: the player's only decision is where dice go
+	game.alliances_enabled = GameConfig.allowAlliances && game.mode !== "autobattler";
 	game.start_game();
 	if( game.mode === "autobattler" ){
 		start_pregame();
@@ -810,7 +811,7 @@ function show_diplomacy_button(){
 	var playerDicePercentage = game.player[pn].dice_c / (totalDice || 1);
 	var isDominant = playerDicePercentage > 0.4;  // >40% threshold
 
-	if( GameConfig.allowAlliances && !hasAlliance && !usedDiplomacyThisRound ) {
+	if( game.alliances_enabled && !hasAlliance && !usedDiplomacyThisRound ) {
 		spr[sn_btn+3].x = view_w-100*nume/deno;
 		spr[sn_btn+3].y = ypos_mes - resize(60);
 		spr[sn_btn+3].visible = true;
@@ -887,7 +888,7 @@ function second_click(){
 
 	// Check if target is an ally - cannot attack allied players
 	var target_owner = game.adat[an].arm;
-	if( GameConfig.allowAlliances && game.are_allied(p, target_owner) ) {
+	if( game.alliances_enabled && game.are_allied(p, target_owner) ) {
 		// Show error message and deselect
 		spr[sn_mes].text = "Cannot attack allied player!";
 		spr[sn_mes].color = "#ff0000";
@@ -1721,13 +1722,9 @@ function start_placement(){
 	spr[sn_btn+4].alpha = done ? 1.0 : 0.4;
 	btn_func[4] = done ? finish_placement : null;
 
-	if( game.pregame ){
-		// Diplomacy opens with the first real turn
-		spr[sn_btn+3].visible = false;
-		btn_func[3] = null;
-	}else{
-		show_diplomacy_button();
-	}
+	// No diplomacy in auto-battler
+	spr[sn_btn+3].visible = false;
+	btn_func[3] = null;
 
 	draw_player_data();
 	if( game.pregame ) spr[sn_ban].visible = false;

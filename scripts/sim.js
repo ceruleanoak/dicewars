@@ -50,7 +50,7 @@ function playGame(mode, pmax, maxRounds) {
 	const g = new Game();
 	g.pmax = pmax;
 	g.mode = mode;
-	g.alliances_enabled = true;	// AIs never propose to each other, so no alliances form
+	g.alliances_enabled = mode !== "autobattler";	// as main.js: no diplomacy in auto-battler (AIs never propose to each other anyway)
 
 	// make_map() / start_game()
 	g.make_map();
