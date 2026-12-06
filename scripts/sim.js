@@ -72,6 +72,7 @@ function playGame(mode, pmax, maxRounds) {
 
 		// start_ab_turn(): supply at the start of the turn (not in round 0), then place it
 		if (mode === "autobattler") {
+			g.red_generate(pn);
 			if (g.current_round > 0) g.add_supply(pn);
 			placeAll(g, () => g.place_one_smart(pn));
 			g.turn_phase = "battle";
@@ -80,12 +81,18 @@ function playGame(mode, pmax, maxRounds) {
 		// start_com() loop
 		while (g.com_thinking() !== 0) {
 			const from = g.area_from, to = g.area_to;
-			const won = g.attacker_wins(g.roll_sum(g.adat[from].dice), g.roll_sum(g.adat[to].dice));
+			const won = g.attacker_wins(g.roll_sum(g.attack_dice(from)), g.roll_sum(g.adat[to].dice));
 			g.apply_battle(from, to, won);
 			battles++;
 			if (g.alive_count() === 1) {
 				return result(g, g.sole_survivor(), battles);
 			}
+		}
+
+		// start_red_reward(): auto-battler red die at the end of the turn
+		if (mode === "autobattler") {
+			const offer = g.red_offer(pn);
+			if (offer) g.place_red(g.choose_red_area(pn, offer));
 		}
 
 		// start_supply(): classic supply at the end of the turn
@@ -108,7 +115,8 @@ function result(g, winner, battles) {
 		battles,
 		stallEpisodes: g.stall_episodes,
 		stallLog: g.stall_log,
-		suddenDeathRound: g.sudden_death_round
+		suddenDeathRound: g.sudden_death_round,
+		redPlaced: g.red_placed
 	};
 }
 
@@ -154,7 +162,8 @@ function summarise(mode, pmax, games) {
 		roundsP90: quantile(rounds, 0.9),
 		firstPlayerWins: finished.filter(r => r.winner === r.firstPlayer).length,
 		suddenDeathGames: sd.length,
-		suddenDeathResolvedIn20: sdResolved20.length
+		suddenDeathResolvedIn20: sdResolved20.length,
+		redPerGame: (games.reduce((s, r) => s + r.redPlaced, 0) / games.length).toFixed(1)
 	};
 }
 
@@ -173,10 +182,10 @@ function main() {
 	if (opt.json) { console.log(JSON.stringify(rows, null, 2)); return; }
 	process.stderr.write("\n");
 
-	console.log("| mode | P | games | finished | no stall | unresolved | games w/ stall | rounds p50/p90 | 1st-player wins (fair) | sudden death → resolved ≤20 rds |");
-	console.log("|---|---|---|---|---|---|---|---|---|---|");
+	console.log("| mode | P | games | finished | no stall | unresolved | games w/ stall | rounds p50/p90 | 1st-player wins (fair) | sudden death → resolved ≤20 rds | red dice / game |");
+	console.log("|---|---|---|---|---|---|---|---|---|---|---|");
 	for (const r of rows) {
-		console.log(`| ${r.mode} | ${r.players} | ${r.games} | ${pct(r.finished, r.games)} | ${pct(r.finishedNoStall, r.games)} | ${r.unresolved} | ${pct(r.gamesWithStall, r.games)} | ${r.roundsP50}/${r.roundsP90} | ${pct(r.firstPlayerWins, r.finished)} (${(100 / r.players).toFixed(1)}%) | ${r.suddenDeathGames} → ${r.suddenDeathResolvedIn20} |`);
+		console.log(`| ${r.mode} | ${r.players} | ${r.games} | ${pct(r.finished, r.games)} | ${pct(r.finishedNoStall, r.games)} | ${r.unresolved} | ${pct(r.gamesWithStall, r.games)} | ${r.roundsP50}/${r.roundsP90} | ${pct(r.firstPlayerWins, r.finished)} (${(100 / r.players).toFixed(1)}%) | ${r.suddenDeathGames} → ${r.suddenDeathResolvedIn20} | ${r.redPerGame} |`);
 	}
 	console.log("\nStall causes (stall episodes in which the condition held; one episode can have several):\n");
 	console.log("| mode | P | episodes | no capture | no progress | all borders 8 | top rule | turtle | alliance | outgunned | stock capped | no attackable pairs |");

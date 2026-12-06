@@ -102,6 +102,7 @@ Start it with the **AUTO-BATTLE** button on the title screen. It needs 3 to 8 pl
 *  **Your turn:** at the start of each turn you receive your supply: one die for each territory in your largest connected group, counted after the other players have moved. You place those dice, press FIGHT, and your attacks then run automatically.
 *  **Attacks:** every attack that can win or tie is made; a turn never stops early while one is left. The computer goes first after enemy groups of 3 or more connected territories, most of all where a capture would split the group, and after anyone holding over 40% of all dice.
 *  **Cautious players:** a player low on dice (under 15% of all dice and fewer than 8 territories) puts about half its new dice one step behind its frontline instead of on it.
+*  **Red dice (bases):** capture 3 connected areas in one turn and you earn a red die. Place it on one of the 3 highlighted areas. A red die defends like a normal die but never attacks or moves, and it adds a free die to its area at the start of each of your turns. If the area is captured, the red die is lost.
 *  **No diplomacy:** alliances are off in this mode, whatever the Alliances setting says.
 *  **Stalemates:** if 10 rounds pass with no capture, or 20 rounds pass with no player eliminated, sudden death begins. From then on, ties go to the attacker.
 

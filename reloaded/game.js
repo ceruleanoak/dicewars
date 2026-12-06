@@ -3,6 +3,8 @@ var AreaData = function(){
 	this.cpos=0;		// 中心セル
 	this.arm=0;		// 属軍
 	this.dice=0;		// サイコロ数
+	this.red=0;		// auto-battler: 1 if one of the dice is a red die (a base). Counted in dice.
+	this.seq=0;		// capture order (0 = held since the start); newest captures seed red triples
 	
 	// 中心地を決めるための変数
 	this.left=0;
@@ -146,6 +148,13 @@ var Game = function(){
 	this.stall_episodes = 0;
 	this.stall_log = [];            // [{round, kind, causes}] one entry per detected stall
 
+	// Red dice (auto-battler). A red die is one of an area's dice: it defends like a normal
+	// die, is never rolled in an attack, never moves, and adds one free die to its area at the
+	// start of its owner's turn. Earned at the end of a turn from 3 connected areas captured that turn, see red_offer().
+	this.capture_seq = 0;
+	this.turn_seq_floor = 0;       // capture_seq when the current turn began
+	this.red_placed = 0;            // red dice placed this game (for reports)
+
 	// ゲーム開始（マップ作成しておくこと、pmax,userなど設定しておくこと）
 	this.start_game = function(){
 		var i;
@@ -180,6 +189,9 @@ var Game = function(){
 		this.sudden_death_round = -1;
 		this.stall_episodes = 0;
 		this.stall_log = [];
+		this.capture_seq = 0;
+		this.turn_seq_floor = 0;
+		this.red_placed = 0;
 		this.count_players();
 
 		// Initialize alliance tracking
@@ -420,7 +432,11 @@ var Game = function(){
 		}
 
 		// エリア属軍を決める
-		for( i=0; i<this.AREA_MAX; i++ ) this.adat[i].arm = -1;
+		for( i=0; i<this.AREA_MAX; i++ ){
+			this.adat[i].arm = -1;
+			this.adat[i].red = 0;
+			this.adat[i].seq = 0;
+		}
 		var arm=0;	// 属軍
 		var alist = new Array(this.AREA_MAX);	// エリアリスト
 		while( 1 ){
@@ -599,6 +615,7 @@ var Game = function(){
 			if( this.adat[i].size == 0 ) continue;
 			if( this.adat[i].arm != pn ) continue;
 			if( this.adat[i].dice <= 1 ) continue;
+			var atk = this.attack_dice(i);
 			for( j=1; j<this.AREA_MAX; j++ ){
 				if( this.adat[j].size == 0 ) continue;
 				if( this.adat[j].arm == pn ) continue;
@@ -607,17 +624,17 @@ var Game = function(){
 				// Alliance check: Skip if target is allied with current player
 				var target_owner = this.adat[j].arm;
 				if( this.are_allied(pn, target_owner) ) continue;
-				if( this.adat[j].dice > this.adat[i].dice ) continue;	// 敵が多勢
+				if( this.adat[j].dice > atk ) continue;	// 敵が多勢
 
 				if( top>=0 && !ab ){	// ダントツがいて、２着以下から２着以下
 					if( this.adat[i].arm!=top && this.adat[j].arm!=top ) continue;
 				}
 
 				// Endgame turtling: If losing, only attack with overwhelming advantage (3+ dice advantage)
-				if( is_losing && !ab && this.adat[i].dice < this.adat[j].dice + 3 ) continue;
+				if( is_losing && !ab && atk < this.adat[j].dice + 3 ) continue;
 
 				// 敵と同数の場合
-				if( this.adat[j].dice == this.adat[i].dice ){
+				if( this.adat[j].dice == atk ){
 					var en = this.adat[j].arm;
 					var f=0;
 					if( this.player[pn].dice_jun == 0 ) f=1;		// 自分がトップの時は仕掛ける
@@ -657,13 +674,14 @@ var Game = function(){
 				if( this.adat[i].size == 0 ) continue;
 				if( this.adat[i].arm != pn ) continue;
 				if( this.adat[i].dice <= 1 ) continue;
+				var atk2 = this.attack_dice(i);
 
 				// Look through intermediate territories (1 hop away)
 				for( j=1; j<this.AREA_MAX; j++ ){
 					if( this.adat[j].size == 0 ) continue;
 					if( this.adat[j].arm == pn ) continue;
 					if( this.adat[i].join[j]==0 ) continue;
-					if( this.adat[j].dice > this.adat[i].dice ) continue;  // Must be able to take intermediate
+					if( this.adat[j].dice > atk2 ) continue;  // Must be able to take intermediate
 
 					var intermediate_owner = this.adat[j].arm;
 					if( this.are_allied(pn, intermediate_owner) ) continue;
@@ -686,7 +704,7 @@ var Game = function(){
 						if( !is_high_value ) continue;
 
 						// Only add if we can realistically take the intermediate
-						if( this.adat[i].dice - this.adat[j].dice >= 2 ) {
+						if( atk2 - this.adat[j].dice >= 2 ) {
 							list_from[lc] = i;
 							list_to[lc] = j;
 							list_priority[lc] = 2;  // Medium priority (strategic target)
@@ -770,6 +788,11 @@ var Game = function(){
 		return s;
 	}
 
+	// Dice an area rolls when it attacks: a red die stays home and is not rolled.
+	this.attack_dice = function( an ){
+		return this.adat[an].dice - this.adat[an].red;
+	}
+
 	this.attacker_wins = function( attack_sum, defend_sum ){
 		return this.sudden_death ? attack_sum >= defend_sum : attack_sum > defend_sum;
 	}
@@ -780,9 +803,12 @@ var Game = function(){
 		var arm1 = this.adat[to].arm;
 		var defender_dice_before = this.adat[to].dice;
 		if( won ){
+			// Every die but one moves in. With a red die, the red one is the one left behind.
 			this.adat[to].dice = Math.min(this.adat[from].dice-1, 8);
 			this.adat[from].dice = 1;
 			this.adat[to].arm = arm0;
+			this.adat[to].red = 0;	// a captured base is destroyed
+			this.adat[to].seq = ++this.capture_seq;
 			this.set_area_tc(arm0);
 			this.set_area_tc(arm1);
 			this.last_capture_round = this.current_round;
@@ -833,6 +859,98 @@ var Game = function(){
 		var an = list[Math.floor(Math.random()*list.length)];
 		this.place_die(an);
 		return an;
+	}
+
+	/////////////////////////////////////////////////////////////////////
+	// Red dice
+
+	// Start of turn: every red die adds one die to its own area (none if the area is full).
+	// Returns the areas that grew.
+	this.red_generate = function( pn ){
+		var grown = [];
+		for( var i=1; i<this.AREA_MAX; i++ ){
+			if( this.adat[i].size == 0 || this.adat[i].arm != pn ) continue;
+			if( !this.adat[i].red || this.adat[i].dice >= 8 ) continue;
+			this.adat[i].dice++;
+			this.set_his(i, 0, 0);
+			grown.push(i);
+		}
+		return grown;
+	}
+
+	// Hops from each area to the nearest area pn cannot rely on (an enemy, or an ally when
+	// alliances are on: they can end). 1 = on the frontline. 99 = no enemy reachable.
+	this.enemy_distance = function( pn ){
+		var dist = [], queue = [], i, j;
+		for( i=0; i<this.AREA_MAX; i++ ){
+			dist[i] = 99;
+			if( i>0 && this.adat[i].size > 0 && this.adat[i].arm != pn ){ dist[i] = 0; queue.push(i); }
+		}
+		for( var q=0; q<queue.length; q++ ){
+			var a = queue[q];
+			for( j=1; j<this.AREA_MAX; j++ ){
+				if( this.adat[j].size == 0 || !this.adat[a].join[j] || dist[j] <= dist[a]+1 ) continue;
+				dist[j] = dist[a]+1;
+				queue.push(j);
+			}
+		}
+		return dist;
+	}
+
+	// Connected triples among the areas pn captured this turn and still holds. Areas held
+	// before the turn never count, so a red die is only earned by attacking. Sorted safest
+	// first (furthest from the frontline in total, then by the most exposed of the three),
+	// so bases tend to land behind the lines. Returns [[a,b,c], ...].
+	this.red_triples = function( pn ){
+		var adat = this.adat, i, j, k;
+		var group = [];
+		for( i=1; i<this.AREA_MAX; i++ ){
+			if( adat[i].size == 0 || adat[i].arm != pn ) continue;
+			if( adat[i].seq > this.turn_seq_floor ) group.push(i);
+		}
+		if( group.length < 3 ) return [];
+		var dist = this.enemy_distance(pn);
+		var adj = function(a, b){ return adat[a].join[b] ? 1 : 0; };
+		var triples = [];
+		for( i=0; i<group.length; i++ ) for( j=i+1; j<group.length; j++ ) for( k=j+1; k<group.length; k++ ){
+			var a = group[i], b = group[j], c = group[k];
+			if( adj(a,b) + adj(b,c) + adj(a,c) < 2 ) continue;	// not connected
+			var t = [a, b, c];
+			t.sum = dist[a] + dist[b] + dist[c];
+			t.min = Math.min(dist[a], dist[b], dist[c]);
+			t.seq = adat[a].seq + adat[b].seq + adat[c].seq;
+			triples.push(t);
+		}
+		triples.sort(function(x, y){ return (y.sum - x.sum) || (y.min - x.min) || (y.seq - x.seq); });
+		return triples.map(function(t){ return [t[0], t[1], t[2]]; });
+	}
+
+	// End of turn: the triple pn may put a new red die on, or null. At most one per turn.
+	this.red_offer = function( pn ){
+		if( this.mode !== "autobattler" ) return null;
+		var triples = this.red_triples(pn);
+		return triples.length ? triples[0] : null;
+	}
+
+	// A new red die joins the area's dice (at 8 dice it replaces a normal one).
+	this.place_red = function( an ){
+		this.adat[an].red = 1;
+		if( this.adat[an].dice < 8 ) this.adat[an].dice++;
+		this.red_placed++;
+		this.set_his(an, -1, 0);
+	}
+
+	// AI choice within an offered triple: the area furthest from the frontline (a captured
+	// base is lost), then the best defended.
+	this.choose_red_area = function( pn, areas ){
+		var dist = this.enemy_distance(pn);
+		var best = areas[0], best_score = -1;
+		for( var k=0; k<areas.length; k++ ){
+			var an = areas[k];
+			var score = dist[an]*100 + this.adat[an].dice*10 + Math.random();
+			if( score > best_score ){ best_score = score; best = an; }
+		}
+		return best;
 	}
 
 	// Smart placement: pick the best area for one die (does not change the board).
@@ -900,7 +1018,7 @@ var Game = function(){
 				if( this.are_allied(pn, owner) ) continue;
 				if( this.adat[j].dice > max_enemy ) max_enemy = this.adat[j].dice;
 				if( this.adat[j].dice < min_enemy ) min_enemy = this.adat[j].dice;
-				if( ab && own+1 >= this.adat[j].dice ){	// with this die, an attack on j is possible
+				if( ab && this.attack_dice(an)+1 >= this.adat[j].dice ){	// with this die, an attack on j is possible (red dice never attack)
 					if( cut[j] === undefined ) cut[j] = this.cluster_cut(j);
 					if( cut[j] > best_cut ) best_cut = cut[j];
 				}
@@ -992,6 +1110,7 @@ var Game = function(){
 			if( this.player[this.jun[this.ban]].area_tc ) break;
 		}
 		this.turn_phase = "placement";
+		this.turn_seq_floor = this.capture_seq;	// captures before this point are not this turn's
 		var res = {wrapped:false, expired:[], stall:false};
 		if( this.ban < old_ban ){
 			res.wrapped = true;
