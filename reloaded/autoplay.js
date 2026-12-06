@@ -9,7 +9,8 @@
  *   autoplay=1                  turn the tool on
  *   mode=classic|autobattler    game mode (default classic)
  *   games=N                     games to play (default 1)
- *   players=2..8                player count (default: the title-screen setting)
+ *   players=2..8                player count (default: the title-screen setting;
+ *                               auto-battler raises it to game.AUTOBATTLER_MIN_PLAYERS)
  *   speed=N                     game ticks per frame (default 1). Battle animations are
  *                               skipped when speed > 1 (not saved to settings).
  *   maxrounds=N                 give up on a game after N rounds (default 300)
@@ -40,6 +41,7 @@ var AutoPlay = (function(){
 		if( ap.speed > 1 ) GameConfig.animations = false;
 		if( ap.players >= 2 && ap.players <= 8 ) game.pmax = ap.players;
 		game.mode = ap.mode;
+		if( game.mode === "autobattler" && game.pmax < game.AUTOBATTLER_MIN_PLAYERS ) game.pmax = game.AUTOBATTLER_MIN_PLAYERS;
 		make_map();	// make_map auto-confirms the board while autoplay is on
 	};
 

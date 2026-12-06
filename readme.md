@@ -96,7 +96,7 @@ This fork adds the following to Dice Wars Reloaded.
 
 ### Auto-battler mode
 
-Start it with the **AUTO-BATTLE** button on the title screen.
+Start it with the **AUTO-BATTLE** button on the title screen. It needs 3 to 8 players: the button is greyed out while 2 players is selected.
 
 *  **Setup:** every area starts with 2 dice. Before the first battle, you place your share of the remaining dice yourself, one click per die.
 *  **Your turn:** at the start of each turn you receive your supply: one die for each territory in your largest connected group, counted after the other players have moved. You place those dice, press FIGHT, and your attacks then run automatically.

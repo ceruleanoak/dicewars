@@ -163,6 +163,7 @@ function main() {
 	const rows = [];
 	for (const mode of opt.modes) {
 		for (const pmax of opt.playerCounts) {
+			if (mode === "autobattler" && pmax < new Game().AUTOBATTLER_MIN_PLAYERS) continue;
 			const games = [];
 			for (let i = 0; i < opt.games; i++) games.push(playGame(mode, pmax, opt.maxRounds));
 			rows.push(summarise(mode, pmax, games));

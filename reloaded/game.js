@@ -132,12 +132,15 @@ var Game = function(){
 	this.STALL_N = 10;              // rounds without a capture that count as a stall
 	this.last_capture_round = 0;
 	this.PROGRESS_N = 20;           // rounds without an elimination that count as a stall
+	this.AUTOBATTLER_MIN_PLAYERS = 3;	// no 2-player auto-battles
 	this.last_elimination_round = 0;
 	this.last_alive = 0;            // players alive at the last check
 	this.sudden_death = false;      // autobattler: ties go to the attacker once a stall is detected
 	this.sudden_death_round = -1;
 	this.stall_episodes = 0;
 	this.stall_log = [];            // [{round, kind, causes}] one entry per detected stall
+	this.last_skips = [];           // com_thinking: attacks not taken in its last call, {from,to,reason}
+	this.last_top = -1;             // com_thinking: player over 40% of all dice in its last call, or -1
 
 	// ゲーム開始（マップ作成しておくこと、pmax,userなど設定しておくこと）
 	this.start_game = function(){
@@ -539,6 +542,9 @@ var Game = function(){
 		var list_to = new Array(this.AREA_MAX*this.AREA_MAX);
 		var list_priority = new Array(this.AREA_MAX*this.AREA_MAX);  // Priority weighting
 		var lc = 0;
+		// Why each possible attack was not taken: {from, to, reason}. Kept in last_skips
+		// when no attack is chosen, so the UI can say why the turn ended (see held_back()).
+		var skips = [];
 
 		// First pass: Direct adjacent attacks
 		for( i=1; i<this.AREA_MAX; i++ ){
@@ -553,14 +559,17 @@ var Game = function(){
 				// Alliance check: Skip if target is allied with current player
 				var target_owner = this.adat[j].arm;
 				if( this.are_allied(pn, target_owner) ) continue;
+				// The checks below only filter, so their order changes the reason recorded, not
+				// which attacks are possible. Outnumbered first: it is the reason a player sees.
+				if( this.adat[j].dice > this.adat[i].dice ){ skips.push({from:i, to:j, reason:"outnumbered"}); continue; }	// 敵が多勢
+
 				if( top>=0 ){	// ダントツがいて、２着以下から２着以下
-					if( this.adat[i].arm!=top && this.adat[j].arm!=top ) continue;
+					if( this.adat[i].arm!=top && this.adat[j].arm!=top ){ skips.push({from:i, to:j, reason:"leader"}); continue; }
 				}
 
 				// Endgame turtling: If losing, only attack with overwhelming advantage (3+ dice advantage)
-				if( is_losing && this.adat[i].dice < this.adat[j].dice + 3 ) continue;
+				if( is_losing && this.adat[i].dice < this.adat[j].dice + 3 ){ skips.push({from:i, to:j, reason:"turtle"}); continue; }
 
-				if( this.adat[j].dice > this.adat[i].dice ) continue;	// 敵が多勢
 				// 敵と同数の場合
 				if( this.adat[j].dice == this.adat[i].dice ){
 					var en = this.adat[j].arm;
@@ -569,7 +578,7 @@ var Game = function(){
 					if( this.player[en].dice_jun == 0 ) f=1;		// 相手がトップの時は仕掛ける
 					if( Math.random()*10>1 ) f=1;
 					if( this.sudden_death ) f=1;	// ties win for the attacker in sudden death
-					if( f==0 ) continue;
+					if( f==0 ){ skips.push({from:i, to:j, reason:"tie"}); continue; }
 				}
 
 				var priority = 1;  // Base priority
@@ -633,6 +642,8 @@ var Game = function(){
 			}
 		}
 
+		this.last_skips = skips;
+		this.last_top = top;
 		if( lc == 0 ) return 0;
 
 		// Weighted random selection based on priority
