@@ -1279,11 +1279,7 @@ function start_com(){
 	var ret = game.com_thinking();
 	if( ret==0 ){
 		// Auto-battler: dice arrive at the start of the turn, so the turn simply ends here
-		if( game.mode === "autobattler" ){
-			var unclear = explain_held_back(game.jun[game.ban]);
-			start_turn_end_pause();
-			if( unclear ) waitcount = 150;	// ~2.5s to read why
-		}
+		if( game.mode === "autobattler" ) start_turn_end_pause();
 		else start_supply();
 		return;
 	}
@@ -1294,35 +1290,6 @@ function start_com(){
 	click_func = null;
 	move_func = null;
 	releaese_func = null;
-}
-
-// Auto-battler: say why a turn ended while attacks were still possible.
-// game.com_thinking leaves the attacks it passed over in game.last_skips.
-// Logs every player's turn for debugging; shows a message on the human's own turn.
-// Returns true when something other than "outnumbered" held an attack back.
-var COLOR_NAMES = ["Purple","Lime","Green","Pink","Orange","Cyan","Yellow","Red"];
-function explain_held_back( pn ){
-	var n = {outnumbered:0, leader:0, turtle:0, tie:0};
-	for( var k=0; k<game.last_skips.length; k++ ) n[game.last_skips[k].reason]++;
-	var unclear = n.leader + n.turtle + n.tie > 0;
-	if( unclear ) console.log("[held back] " + COLOR_NAMES[pn] + " round " + game.current_round, n, game.last_skips);
-	if( pn !== game.user || !unclear ) return unclear;	// outnumbered is visible on the board
-
-	var parts = [];
-	if( n.leader ) parts.push(n.leader + " held back: " + COLOR_NAMES[game.last_top] +
-		" has over 40% of all dice, so everyone attacks only " + COLOR_NAMES[game.last_top] + ".");
-	if( n.turtle ) parts.push(n.turtle + " held back: you are low on dice, so you only attack with 3 more dice than the defender.");
-	if( n.tie ) parts.push(n.tie + " tie" + (n.tie>1 ? "s" : "") + " skipped by chance (1 in 10).");
-	if( n.outnumbered ) parts.push(n.outnumbered + " outnumbered.");
-	spr[sn_mes].visible = true;
-	spr[sn_mes].text = "Attacks over. " + parts.join(" ");
-	spr[sn_mes].color = GameConfig.darkMode ? "#ffffff" : "#000000";
-	spr[sn_mes].font = Math.floor(18*nume/deno)+"px Roboto";
-	spr[sn_mes].textAlign = "left";
-	spr[sn_mes].lineWidth = view_w*0.9;
-	spr[sn_mes].x = view_w*0.05;
-	spr[sn_mes].y = ypos_mes;
-	return unclear;
 }
 
 function com_from(){
@@ -1673,8 +1640,6 @@ function start_turn_end_pause(){
 function turn_end_pause(){
 	waitcount--;
 	if( waitcount>0 ) return;
-	spr[sn_mes].visible = false;	// explain_held_back message, if any
-	spr[sn_mes].lineWidth = null;
 	next_player();
 }
 

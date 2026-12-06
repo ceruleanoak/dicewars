@@ -132,15 +132,19 @@ var Game = function(){
 	this.STALL_N = 10;              // rounds without a capture that count as a stall
 	this.last_capture_round = 0;
 	this.PROGRESS_N = 20;           // rounds without an elimination that count as a stall
-	this.AUTOBATTLER_MIN_PLAYERS = 3;	// no 2-player auto-battles
+	this.AUTOBATTLER_MIN_PLAYERS = 3;
+	// Auto-battler AI. It never holds back an attack it can win or tie: the attack loop runs
+	// until nothing is left. Strategy lives in priorities (which attack first) and placement.
+	this.CLUSTER_MIN = 3;            // enemy groups of this many connected areas are targets
+	this.CLUSTER_BONUS = 2;          // attack priority for hitting one (base priority is 1)
+	this.LEADER_BONUS = 2;           // attack priority for hitting a player with over 40% of all dice
+	this.CAUTIOUS_BACK_SHARE = 0.5;  // share of a cautious player's dice placed behind the frontline	// no 2-player auto-battles
 	this.last_elimination_round = 0;
 	this.last_alive = 0;            // players alive at the last check
 	this.sudden_death = false;      // autobattler: ties go to the attacker once a stall is detected
 	this.sudden_death_round = -1;
 	this.stall_episodes = 0;
 	this.stall_log = [];            // [{round, kind, causes}] one entry per detected stall
-	this.last_skips = [];           // com_thinking: attacks not taken in its last call, {from,to,reason}
-	this.last_top = -1;             // com_thinking: player over 40% of all dice in its last call, or -1
 
 	// ゲーム開始（マップ作成しておくこと、pmax,userなど設定しておくこと）
 	this.start_game = function(){
@@ -195,6 +199,53 @@ var Game = function(){
 		}
 	}
 	
+	// Sizes of pn's connected groups of areas, ignoring area `skip` (0 = none).
+	// Returns {sizes: [size per group], of: area -> index into sizes, -1 if not pn's}.
+	this.area_groups = function( pn, skip ){
+		var sizes = [], of = [], stack = [], i, j;
+		for( i=0; i<this.AREA_MAX; i++ ) of[i] = -1;
+		for( i=1; i<this.AREA_MAX; i++ ){
+			if( i==skip || this.adat[i].size==0 || this.adat[i].arm!=pn || of[i]>=0 ) continue;
+			var g = sizes.length, n = 0;
+			of[i] = g; stack.push(i);
+			while( stack.length ){
+				var a = stack.pop(); n++;
+				for( j=1; j<this.AREA_MAX; j++ ){
+					if( j==skip || of[j]>=0 || this.adat[j].size==0 || this.adat[j].arm!=pn ) continue;
+					if( this.adat[a].join[j]==0 ) continue;
+					of[j] = g; stack.push(j);
+				}
+			}
+			sizes.push(n);
+		}
+		return {sizes:sizes, of:of};
+	}
+
+	// How many areas capturing `an` would cut off from the rest of its owner's cluster, or -1 when
+	// `an` is not in a cluster (a connected group of CLUSTER_MIN+ areas). A cut point splitting 7
+	// areas into 3 + 3 cuts off 3 (6 left, largest piece 3); the end of a chain cuts off 0.
+	this.cluster_cut = function( an ){
+		var en = this.adat[an].arm;
+		var before = this.area_groups(en, 0);
+		var g = before.of[an], size = before.sizes[g];
+		if( size < this.CLUSTER_MIN ) return -1;
+		var after = this.area_groups(en, an);
+		var piece = 0;
+		for( var a=1; a<this.AREA_MAX; a++ ){
+			if( a==an || before.of[a]!=g ) continue;
+			if( after.sizes[after.of[a]] > piece ) piece = after.sizes[after.of[a]];
+		}
+		return size - 1 - piece;
+	}
+
+	// A player low on dice (under 15% of all dice, fewer than 8 areas). Off in sudden death.
+	// Classic: attacks only with a 3-dice edge. Auto-battler: places dice behind the frontline.
+	// Needs fresh dice_c / area_c (count_players).
+	this.is_cautious = function( pn, sum ){
+		if( this.sudden_death ) return false;	// turtling (+3 needed) can never fire at 8v8, which is what stalls
+		return this.player[pn].dice_c/(sum||1) < 0.15 && this.player[pn].area_c < 8;
+	}
+
 	// 隣接エリア最大数
 	this.set_area_tc = function( pn ){
 		this.player[pn].area_tc = 0;
@@ -532,19 +583,16 @@ var Game = function(){
 
 		// Check if current player is in losing position (endgame turtling logic)
 		var pn = this.jun[this.ban];
-		var my_dice_percentage = this.player[pn].dice_c / (sum || 1);
-		var my_territory_count = this.player[pn].area_c;
-		var is_losing = my_dice_percentage < 0.15 && my_territory_count < 8;  // Less than 15% dice and few territories
-		if( this.sudden_death ) is_losing = false;  // turtling (+3 needed) can never fire at 8v8, which is what stalls
+		var is_losing = this.is_cautious(pn, sum);
+		// Auto-battler: no attack the player could make is held back (see LEADER_BONUS etc.)
+		var ab = this.mode === "autobattler";
 
 		// 攻撃元、攻撃先のリストを作り、ランダムで決める
 		var list_from = new Array(this.AREA_MAX*this.AREA_MAX);
 		var list_to = new Array(this.AREA_MAX*this.AREA_MAX);
 		var list_priority = new Array(this.AREA_MAX*this.AREA_MAX);  // Priority weighting
 		var lc = 0;
-		// Why each possible attack was not taken: {from, to, reason}. Kept in last_skips
-		// when no attack is chosen, so the UI can say why the turn ended (see held_back()).
-		var skips = [];
+		var cluster_cut = [];	// auto-battler: per target area, computed once per call
 
 		// First pass: Direct adjacent attacks
 		for( i=1; i<this.AREA_MAX; i++ ){
@@ -559,16 +607,14 @@ var Game = function(){
 				// Alliance check: Skip if target is allied with current player
 				var target_owner = this.adat[j].arm;
 				if( this.are_allied(pn, target_owner) ) continue;
-				// The checks below only filter, so their order changes the reason recorded, not
-				// which attacks are possible. Outnumbered first: it is the reason a player sees.
-				if( this.adat[j].dice > this.adat[i].dice ){ skips.push({from:i, to:j, reason:"outnumbered"}); continue; }	// 敵が多勢
+				if( this.adat[j].dice > this.adat[i].dice ) continue;	// 敵が多勢
 
-				if( top>=0 ){	// ダントツがいて、２着以下から２着以下
-					if( this.adat[i].arm!=top && this.adat[j].arm!=top ){ skips.push({from:i, to:j, reason:"leader"}); continue; }
+				if( top>=0 && !ab ){	// ダントツがいて、２着以下から２着以下
+					if( this.adat[i].arm!=top && this.adat[j].arm!=top ) continue;
 				}
 
 				// Endgame turtling: If losing, only attack with overwhelming advantage (3+ dice advantage)
-				if( is_losing && this.adat[i].dice < this.adat[j].dice + 3 ){ skips.push({from:i, to:j, reason:"turtle"}); continue; }
+				if( is_losing && !ab && this.adat[i].dice < this.adat[j].dice + 3 ) continue;
 
 				// 敵と同数の場合
 				if( this.adat[j].dice == this.adat[i].dice ){
@@ -578,10 +624,19 @@ var Game = function(){
 					if( this.player[en].dice_jun == 0 ) f=1;		// 相手がトップの時は仕掛ける
 					if( Math.random()*10>1 ) f=1;
 					if( this.sudden_death ) f=1;	// ties win for the attacker in sudden death
-					if( f==0 ){ skips.push({from:i, to:j, reason:"tie"}); continue; }
+					if( ab ) f=1;
+					if( f==0 ) continue;
 				}
 
 				var priority = 1;  // Base priority
+
+				if( ab ){
+					// Break up enemy clusters: more priority the more areas the capture cuts off
+					if( cluster_cut[j] === undefined ) cluster_cut[j] = this.cluster_cut(j);
+					if( cluster_cut[j] >= 0 ) priority += this.CLUSTER_BONUS + cluster_cut[j];
+					// Gang up on a runaway leader (classic forbids other attacks instead)
+					if( top>=0 && target_owner==top && pn!=top ) priority += this.LEADER_BONUS;
+				}
 
 				// Alliance boost: Prioritize attacking dominant player if coordinated alliance
 				var dominant_player = this.get_dominant_player();
@@ -642,9 +697,20 @@ var Game = function(){
 			}
 		}
 
-		this.last_skips = skips;
-		this.last_top = top;
 		if( lc == 0 ) return 0;
+
+		// Auto-battler: highest priority first, random among equals (a weighted draw barely
+		// changes which clusters get split, since every possible attack is made anyway)
+		if( ab ){
+			var best_p = -1, best_n = 0, ties = 0;
+			for( i=0; i<lc; i++ ){
+				if( list_priority[i] > best_p ){ best_p = list_priority[i]; best_n = i; ties = 1; }
+				else if( list_priority[i] == best_p && Math.random()*(++ties) < 1 ) best_n = i;
+			}
+			this.area_from = list_from[best_n];
+			this.area_to = list_to[best_n];
+			return;
+		}
 
 		// Weighted random selection based on priority
 		var total_weight = 0;
@@ -772,6 +838,36 @@ var Game = function(){
 	// Smart placement: pick the best area for one die (does not change the board).
 	// Order: border areas in the largest connected group first, then the most threatened
 	// (biggest enemy neighbour minus own dice), then ones where +1 die opens an attack.
+	// Cautious auto-battler placement: an area one step behind the frontline (no enemy next to
+	// it, but next to one of pn's frontline areas), in pn's largest group first, then fewest
+	// dice. -1 when there is none. `list` = placeable_areas(pn); chk[] from set_area_tc(pn).
+	this.back_area = function( pn, list, main_group ){
+		var best = -1, best_score = -1;
+		for( var k=0; k<list.length; k++ ){
+			var an = list[k];
+			if( this.borders_enemy(pn, an) ) continue;
+			var behind = false;
+			for( var j=1; j<this.AREA_MAX && !behind; j++ ){
+				if( this.adat[j].size==0 || this.adat[an].join[j]==0 || this.adat[j].arm!=pn ) continue;
+				if( this.borders_enemy(pn, j) ) behind = true;
+			}
+			if( !behind ) continue;
+			var score = Math.random() + (8 - this.adat[an].dice)*10 + (this.chk[an]==main_group ? 1000 : 0);
+			if( score > best_score ){ best_score = score; best = an; }
+		}
+		return best;
+	}
+
+	// True when area an (owned by pn) touches a non-allied enemy area
+	this.borders_enemy = function( pn, an ){
+		for( var j=1; j<this.AREA_MAX; j++ ){
+			if( this.adat[j].size==0 || this.adat[an].join[j]==0 ) continue;
+			var o = this.adat[j].arm;
+			if( o!=pn && !this.are_allied(pn, o) ) return true;
+		}
+		return false;
+	}
+
 	this.choose_smart_area = function( pn ){
 		var list = this.placeable_areas(pn);
 		if( list.length == 0 ) return -1;
@@ -783,12 +879,19 @@ var Game = function(){
 			if( this.tc[g] > best_size ){ best_size = this.tc[g]; main_group = g; }
 		}
 
+		var ab = this.mode === "autobattler";
+		if( ab && Math.random() < this.CAUTIOUS_BACK_SHARE && this.is_cautious(pn, this.count_players()) ){
+			var back = this.back_area(pn, list, main_group);
+			if( back >= 0 ) return back;
+		}
+
 		var best = -1, best_score = -1;
 		var any_border = false;
+		var cut = [];	// auto-battler: per enemy area, areas its capture cuts off from its cluster
 		for( var k=0; k<list.length; k++ ){
 			var an = list[k];
 			var own = this.adat[an].dice;
-			var max_enemy = -1, min_enemy = 99;
+			var max_enemy = -1, min_enemy = 99, best_cut = -1;
 			for( var j=1; j<this.AREA_MAX; j++ ){
 				if( this.adat[j].size == 0 ) continue;
 				if( this.adat[an].join[j] == 0 ) continue;
@@ -797,6 +900,10 @@ var Game = function(){
 				if( this.are_allied(pn, owner) ) continue;
 				if( this.adat[j].dice > max_enemy ) max_enemy = this.adat[j].dice;
 				if( this.adat[j].dice < min_enemy ) min_enemy = this.adat[j].dice;
+				if( ab && own+1 >= this.adat[j].dice ){	// with this die, an attack on j is possible
+					if( cut[j] === undefined ) cut[j] = this.cluster_cut(j);
+					if( cut[j] > best_cut ) best_cut = cut[j];
+				}
 			}
 			if( max_enemy < 0 ) continue;	// interior or only allies next door
 			any_border = true;
@@ -806,6 +913,7 @@ var Game = function(){
 			var threat = max_enemy - own;
 			if( threat >= 0 ) score += 100 + threat*10;
 			if( own <= min_enemy && own+1 > min_enemy ) score += 50;
+			if( best_cut >= 0 ) score += 20 + best_cut*30;	// set up an attack on an enemy cluster
 			if( score > best_score ){ best_score = score; best = an; }
 		}
 		if( !any_border ) best = list[Math.floor(Math.random()*list.length)];
@@ -940,10 +1048,9 @@ var Game = function(){
 				if( this.adat[i].dice <= 1 ) continue;
 				c.pairs++;
 				if( this.are_allied(pn, en) ){ c.alliance_blocked++; continue; }
-				if( top >= 0 && pn != top && en != top ){ c.top_rule_blocked++; continue; }
+				if( top >= 0 && pn != top && en != top && this.mode !== "autobattler" ){ c.top_rule_blocked++; continue; }
 				if( this.adat[j].dice > this.adat[i].dice ){ c.outgunned++; continue; }
-				var losing = this.player[pn].dice_c/(sum||1) < 0.15 && this.player[pn].area_c < 8;
-				if( losing && this.adat[i].dice < this.adat[j].dice + 3 ) c.turtle_blocked++;
+				if( this.mode !== "autobattler" && this.is_cautious(pn, sum) && this.adat[i].dice < this.adat[j].dice + 3 ) c.turtle_blocked++;
 			}
 		}
 		for( var q=0; q<this.pmax; q++ ){
