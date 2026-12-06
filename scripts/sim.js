@@ -72,7 +72,6 @@ function playGame(mode, pmax, maxRounds) {
 
 		// start_ab_turn(): supply at the start of the turn (not in round 0), then place it
 		if (mode === "autobattler") {
-			g.red_generate(pn);
 			if (g.current_round > 0) g.add_supply(pn);
 			placeAll(g, () => g.place_one_smart(pn));
 			g.turn_phase = "battle";
@@ -91,8 +90,7 @@ function playGame(mode, pmax, maxRounds) {
 
 		// start_red_reward(): auto-battler red die at the end of the turn
 		if (mode === "autobattler") {
-			const offer = g.red_offer(pn);
-			if (offer) g.place_red(g.choose_red_area(pn, offer));
+			for (const offer of g.red_offers(pn)) g.place_red(g.choose_red_area(pn, offer));
 		}
 
 		// start_supply(): classic supply at the end of the turn

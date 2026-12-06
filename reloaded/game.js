@@ -3,8 +3,8 @@ var AreaData = function(){
 	this.cpos=0;		// 中心セル
 	this.arm=0;		// 属軍
 	this.dice=0;		// サイコロ数
-	this.red=0;		// auto-battler: 1 if one of the dice is a red die (a base). Counted in dice.
-	this.seq=0;		// capture order (0 = held since the start); newest captures seed red triples
+	this.red=0;		// auto-battler: red dice (a base) on the area, kept beside its normal dice (not counted in dice). Can stack.
+	this.seq=0;		// capture order (0 = held since the start); breaks ties between red triples
 	
 	// 中心地を決めるための変数
 	this.left=0;
@@ -148,12 +148,14 @@ var Game = function(){
 	this.stall_episodes = 0;
 	this.stall_log = [];            // [{round, kind, causes}] one entry per detected stall
 
-	// Red dice (auto-battler). A red die is one of an area's dice: it defends like a normal
-	// die, is never rolled in an attack, never moves, and adds one free die to its area at the
-	// start of its owner's turn. Earned at the end of a turn from 3 connected areas captured that turn, see red_offer().
+	// Red dice (auto-battler). A red die sits on an area beside its normal dice: it is never
+	// rolled, never moves, and adds one die to its owner's supply every turn (see add_supply).
+	// A base that wins an attack keeps one normal die home per red die (see dice_kept_home). Red dice stack: more bases on one area make it stronger, but
+	// capturing it destroys them all. Earned at the end of every turn, one per group of 3
+	// mutually touching areas the player owns (re-evaluated each turn), see red_offers().
 	this.capture_seq = 0;
-	this.turn_seq_floor = 0;       // capture_seq when the current turn began
 	this.red_placed = 0;            // red dice placed this game (for reports)
+	this.AB_SUPPLY = 2;             // auto-battler: base dice every player gets each turn (plus 1 per red die it owns)
 
 	// ゲーム開始（マップ作成しておくこと、pmax,userなど設定しておくこと）
 	this.start_game = function(){
@@ -190,7 +192,6 @@ var Game = function(){
 		this.stall_episodes = 0;
 		this.stall_log = [];
 		this.capture_seq = 0;
-		this.turn_seq_floor = 0;
 		this.red_placed = 0;
 		this.count_players();
 
@@ -614,7 +615,7 @@ var Game = function(){
 		for( i=1; i<this.AREA_MAX; i++ ){
 			if( this.adat[i].size == 0 ) continue;
 			if( this.adat[i].arm != pn ) continue;
-			if( this.adat[i].dice <= 1 ) continue;
+			if( !this.can_attack(i) ) continue;
 			var atk = this.attack_dice(i);
 			for( j=1; j<this.AREA_MAX; j++ ){
 				if( this.adat[j].size == 0 ) continue;
@@ -673,7 +674,7 @@ var Game = function(){
 			for( i=1; i<this.AREA_MAX; i++ ){
 				if( this.adat[i].size == 0 ) continue;
 				if( this.adat[i].arm != pn ) continue;
-				if( this.adat[i].dice <= 1 ) continue;
+				if( !this.can_attack(i) ) continue;
 				var atk2 = this.attack_dice(i);
 
 				// Look through intermediate territories (1 hop away)
@@ -788,9 +789,20 @@ var Game = function(){
 		return s;
 	}
 
-	// Dice an area rolls when it attacks: a red die stays home and is not rolled.
+	// Dice an area rolls when it attacks: all its normal dice (red dice never attack).
 	this.attack_dice = function( an ){
-		return this.adat[an].dice - this.adat[an].red;
+		return this.adat[an].dice;
+	}
+
+	// Normal dice that stay behind after a winning attack: one per red die (a base keeps its guard),
+	// at least 1, and always at least one die moves in. A failed attack leaves 1 (see apply_battle).
+	this.dice_kept_home = function( an ){
+		return Math.max(1, Math.min(this.adat[an].red, this.adat[an].dice-1));
+	}
+
+	// An area can attack when it has more than one normal die (all of them are rolled).
+	this.can_attack = function( an ){
+		return this.adat[an].dice > 1;
 	}
 
 	this.attacker_wins = function( attack_sum, defend_sum ){
@@ -802,10 +814,11 @@ var Game = function(){
 		var arm0 = this.adat[from].arm;
 		var arm1 = this.adat[to].arm;
 		var defender_dice_before = this.adat[to].dice;
+		var keep = this.dice_kept_home(from);
 		if( won ){
-			// Every die but one moves in. With a red die, the red one is the one left behind.
-			this.adat[to].dice = Math.min(this.adat[from].dice-1, 8);
-			this.adat[from].dice = 1;
+			// Every normal die moves in except the ones that stay home (see dice_kept_home).
+			this.adat[to].dice = Math.min(this.adat[from].dice-keep, 8);
+			this.adat[from].dice = keep;
 			this.adat[to].arm = arm0;
 			this.adat[to].red = 0;	// a captured base is destroyed
 			this.adat[to].seq = ++this.capture_seq;
@@ -813,7 +826,7 @@ var Game = function(){
 			this.set_area_tc(arm1);
 			this.last_capture_round = this.current_round;
 		}else{
-			this.adat[from].dice = 1;
+			this.adat[from].dice = 1;	// a failed attack leaves 1 die, even on a base: bases can be broken through
 		}
 		if( this.alliances_enabled ){
 			this.record_attack(arm0, arm1, won ? defender_dice_before : 0);
@@ -821,10 +834,17 @@ var Game = function(){
 		this.set_his(from, to, won ? 1 : 0);
 	}
 
-	// Add this turn's supply (largest connected group) to the player's stock
+	// Dice pn gets each turn: classic = its largest connected group (area_tc, kept current by
+	// set_area_tc), auto-battler = AB_SUPPLY plus one per red die. Shown on the player legend.
+	this.supply_income = function( pn ){
+		return this.mode === "autobattler" ? this.AB_SUPPLY + this.red_count(pn) : this.player[pn].area_tc;
+	}
+
+	// Add this turn's supply to the player's stock: classic gets its largest connected group,
+	// the auto-battler AB_SUPPLY plus one die per red die the player owns. Territory does not count.
 	this.add_supply = function( pn ){
 		this.set_area_tc(pn);
-		this.player[pn].stock += this.player[pn].area_tc;
+		this.player[pn].stock += this.supply_income(pn);
 		if( this.player[pn].stock > this.STOCK_MAX ) this.player[pn].stock = this.STOCK_MAX;
 	}
 
@@ -864,18 +884,13 @@ var Game = function(){
 	/////////////////////////////////////////////////////////////////////
 	// Red dice
 
-	// Start of turn: every red die adds one die to its own area (none if the area is full).
-	// Returns the areas that grew.
-	this.red_generate = function( pn ){
-		var grown = [];
+	// Red dice pn owns, over all its areas (each adds one die to pn's supply).
+	this.red_count = function( pn ){
+		var n = 0;
 		for( var i=1; i<this.AREA_MAX; i++ ){
-			if( this.adat[i].size == 0 || this.adat[i].arm != pn ) continue;
-			if( !this.adat[i].red || this.adat[i].dice >= 8 ) continue;
-			this.adat[i].dice++;
-			this.set_his(i, 0, 0);
-			grown.push(i);
+			if( this.adat[i].size && this.adat[i].arm == pn ) n += this.adat[i].red;
 		}
-		return grown;
+		return n;
 	}
 
 	// Hops from each area to the nearest area pn cannot rely on (an enemy, or an ally when
@@ -897,8 +912,7 @@ var Game = function(){
 		return dist;
 	}
 
-	// Connected triples among the areas pn captured this turn and still holds. Areas held
-	// before the turn never count, so a red die is only earned by attacking. Sorted safest
+	// Triples among pn's areas where each area touches the other two, bases included. Sorted safest
 	// first (furthest from the frontline in total, then by the most exposed of the three),
 	// so bases tend to land behind the lines. Returns [[a,b,c], ...].
 	this.red_triples = function( pn ){
@@ -906,7 +920,7 @@ var Game = function(){
 		var group = [];
 		for( i=1; i<this.AREA_MAX; i++ ){
 			if( adat[i].size == 0 || adat[i].arm != pn ) continue;
-			if( adat[i].seq > this.turn_seq_floor ) group.push(i);
+			group.push(i);
 		}
 		if( group.length < 3 ) return [];
 		var dist = this.enemy_distance(pn);
@@ -914,7 +928,7 @@ var Game = function(){
 		var triples = [];
 		for( i=0; i<group.length; i++ ) for( j=i+1; j<group.length; j++ ) for( k=j+1; k<group.length; k++ ){
 			var a = group[i], b = group[j], c = group[k];
-			if( adj(a,b) + adj(b,c) + adj(a,c) < 2 ) continue;	// not connected
+			if( !adj(a,b) || !adj(b,c) || !adj(a,c) ) continue;	// each of the 3 must touch the other 2
 			var t = [a, b, c];
 			t.sum = dist[a] + dist[b] + dist[c];
 			t.min = Math.min(dist[a], dist[b], dist[c]);
@@ -925,28 +939,82 @@ var Game = function(){
 		return triples.map(function(t){ return [t[0], t[1], t[2]]; });
 	}
 
-	// End of turn: the triple pn may put a new red die on, or null. At most one per turn.
-	this.red_offer = function( pn ){
-		if( this.mode !== "autobattler" ) return null;
-		var triples = this.red_triples(pn);
-		return triples.length ? triples[0] : null;
+	// End of turn: the triples pn may put a new red die on, one red die per triple. The triples
+	// are disjoint groups of 3 mutually touching areas among all of pn's areas, as many as can be
+	// packed this turn: floor(areas/3) whenever the map allows it (areas that do not form such
+	// groups make fewer possible). Nothing carries over: every turn is evaluated afresh. Safest first. Returns [] when none.
+	this.red_offers = function( pn ){
+		if( this.mode !== "autobattler" ) return [];
+		var triples = this.red_triples(pn);	// safest first
+		if( !triples.length ) return [];
+		var areas = [], idx = {}, k, m;
+		for( k=0; k<triples.length; k++ ) for( m=0; m<3; m++ ){
+			if( idx[triples[k][m]] === undefined ){ idx[triples[k][m]] = areas.length; areas.push(triples[k][m]); }
+		}
+		var n = areas.length;
+		var by_area = [];	// triples containing each area, safest first
+		for( k=0; k<n; k++ ) by_area.push([]);
+		for( k=0; k<triples.length; k++ ) for( m=0; m<3; m++ ) by_area[idx[triples[k][m]]].push(k);
+
+		// Exact search: at the first free area, use it in a triple or leave it out. `skips` bounds
+		// how many areas may be left out, so the first full search that succeeds is a maximum.
+		var used = [], chosen = [], nodes = 0, NODE_CAP = 200000;
+		var search = function( start, skips, need ){
+			if( need == 0 ) return true;
+			if( ++nodes > NODE_CAP ) return false;
+			var a = start;
+			while( a < n && used[a] ) a++;
+			if( a >= n ) return false;
+			var list = by_area[a];
+			for( var t=0; t<list.length; t++ ){
+				var tr = triples[list[t]];
+				var b = idx[tr[0]], c = idx[tr[1]], d = idx[tr[2]];
+				if( used[b] || used[c] || used[d] ) continue;
+				used[b] = used[c] = used[d] = true;
+				chosen.push(tr);
+				if( search(a+1, skips, need-1) ) return true;
+				chosen.pop();
+				used[b] = used[c] = used[d] = false;
+			}
+			if( skips > 0 ){
+				used[a] = true;
+				if( search(a+1, skips-1, need) ){ used[a] = false; return true; }
+				used[a] = false;
+			}
+			return false;
+		};
+		// Areas that are in no triple can never be used, so n (areas in some triple) bounds the target.
+		for( var want = Math.floor(n/3); want > 0; want-- ){
+			used = []; chosen = []; nodes = 0;
+			if( search(0, n - 3*want, want) ){
+				var order = triples.map(function(t){ return t; });
+				chosen.sort(function(x, y){ return order.indexOf(x) - order.indexOf(y); });
+				return chosen.map(function(t){ return [t[0], t[1], t[2]]; });
+			}
+		}
+		return [triples[0]];	// search budget ran out: at least the safest triple
 	}
 
-	// A new red die joins the area's dice (at 8 dice it replaces a normal one).
+	// A new red die joins the area beside its normal dice (dice is unchanged). It stacks on any
+	// red dice already there; an area of 8 red dice cannot take another.
+	this.can_take_red = function( an ){
+		return this.adat[an].red < 8;
+	}
 	this.place_red = function( an ){
-		this.adat[an].red = 1;
-		if( this.adat[an].dice < 8 ) this.adat[an].dice++;
+		if( !this.can_take_red(an) ) return;
+		this.adat[an].red++;
 		this.red_placed++;
 		this.set_his(an, -1, 0);
 	}
 
 	// AI choice within an offered triple: the area furthest from the frontline (a captured
-	// base is lost), then the best defended.
+	// base is lost, with every red die on it), then the best defended. Stacks when that is safest.
 	this.choose_red_area = function( pn, areas ){
 		var dist = this.enemy_distance(pn);
 		var best = areas[0], best_score = -1;
 		for( var k=0; k<areas.length; k++ ){
 			var an = areas[k];
+			if( !this.can_take_red(an) ) continue;
 			var score = dist[an]*100 + this.adat[an].dice*10 + Math.random();
 			if( score > best_score ){ best_score = score; best = an; }
 		}
@@ -1018,7 +1086,7 @@ var Game = function(){
 				if( this.are_allied(pn, owner) ) continue;
 				if( this.adat[j].dice > max_enemy ) max_enemy = this.adat[j].dice;
 				if( this.adat[j].dice < min_enemy ) min_enemy = this.adat[j].dice;
-				if( ab && this.attack_dice(an)+1 >= this.adat[j].dice ){	// with this die, an attack on j is possible (red dice never attack)
+				if( ab && this.attack_dice(an)+1 >= this.adat[j].dice ){	// with this die, an attack on j is possible
 					if( cut[j] === undefined ) cut[j] = this.cluster_cut(j);
 					if( cut[j] > best_cut ) best_cut = cut[j];
 				}
@@ -1075,7 +1143,8 @@ var Game = function(){
 	}
 
 	// Equal share of areas*(put_dice-2) per player. The remainder goes to the players
-	// latest in turn order, to offset first-mover advantage.
+	// latest in turn order, to offset first-mover advantage. In a 3-player game the first player
+	// also gets one die less (with 4+ players that tipped the balance against them in simulation).
 	this.assign_pregame_pool = function(){
 		var areas = 0;
 		for( var i=1; i<this.AREA_MAX; i++ ) if( this.adat[i].size > 0 ) areas++;
@@ -1085,6 +1154,7 @@ var Game = function(){
 		for( var k=0; k<this.pmax; k++ ){
 			this.player[this.jun[k]].stock = share + ( k >= this.pmax-rem ? 1 : 0 );
 		}
+		if( this.pmax == 3 && this.player[this.jun[0]].stock > 0 ) this.player[this.jun[0]].stock--;
 	}
 
 	this.alive_count = function(){
@@ -1110,7 +1180,6 @@ var Game = function(){
 			if( this.player[this.jun[this.ban]].area_tc ) break;
 		}
 		this.turn_phase = "placement";
-		this.turn_seq_floor = this.capture_seq;	// captures before this point are not this turn's
 		var res = {wrapped:false, expired:[], stall:false};
 		if( this.ban < old_ban ){
 			res.wrapped = true;
@@ -1164,12 +1233,12 @@ var Game = function(){
 				var en = this.adat[j].arm;
 				if( en == pn ) continue;
 				if( this.adat[i].dice < 8 || this.adat[j].dice < 8 ) c.all_borders_8 = false;
-				if( this.adat[i].dice <= 1 ) continue;
+				if( !this.can_attack(i) ) continue;
 				c.pairs++;
 				if( this.are_allied(pn, en) ){ c.alliance_blocked++; continue; }
 				if( top >= 0 && pn != top && en != top && this.mode !== "autobattler" ){ c.top_rule_blocked++; continue; }
-				if( this.adat[j].dice > this.adat[i].dice ){ c.outgunned++; continue; }
-				if( this.mode !== "autobattler" && this.is_cautious(pn, sum) && this.adat[i].dice < this.adat[j].dice + 3 ) c.turtle_blocked++;
+				if( this.adat[j].dice > this.attack_dice(i) ){ c.outgunned++; continue; }
+				if( this.mode !== "autobattler" && this.is_cautious(pn, sum) && this.attack_dice(i) < this.adat[j].dice + 3 ) c.turtle_blocked++;
 			}
 		}
 		for( var q=0; q<this.pmax; q++ ){

@@ -37,6 +37,7 @@ var sn_from = 0;	// 攻撃元エリアのスプライト番号
 var sn_to = 0;	// 攻撃先エリアのスプライト番号
 var sn_dice = 0;
 var sn_red = 0;	// red die badges, one per dice sprite (auto-battler)
+var sn_redn = 0;	// red die stack counts, one per badge
 var sn_info = 0;
 var sn_ban = 0;
 var sn_player = 0;
@@ -178,6 +179,17 @@ function init() {
 		spr[sn].graphics.setStrokeStyle(2*nume/deno).beginStroke("#2a0000").beginFill("#e01818")
 			.drawRoundRect(-rs/2,-rs/2,rs,rs,rs*0.25).endStroke()
 			.beginFill("#ffffff").drawCircle(0,0,rs*0.16);
+		stage.addChild(spr[sn]);
+		sn++;
+	}
+	// Red die stack counts, shown on a badge when an area has more than one red die
+	sn_redn = sn;
+	for( i=0; i<game.AREA_MAX; i++ ){
+		spr[sn] = new createjs.Text("", "bold "+Math.floor(11*nume/deno)+"px Roboto", "#ffffff");
+		spr[sn].textAlign = "center";
+		spr[sn].textBaseline = "middle";
+		spr[sn].shadow = new createjs.Shadow("#000000", 0, 0, 3);
+		spr[sn].visible = false;
 		stage.addChild(spr[sn]);
 		sn++;
 	}
@@ -332,7 +344,7 @@ function init() {
 	sn++;
 	
 	// ボタン
-	var btxt = ["START","TOP PAGE","YES","NO","END TURN","TITLE","HISTORY","SETTINGS","AUTO-BATTLE"];
+	var btxt = ["START","TOP PAGE","YES","NO","END TURN","TITLE","HISTORY","SETTINGS","AUTO-BATTLE","AUTO-DEPLOY"];
 	bmax = btxt.length;
 	sn_btn = sn;
 	for( i=0; i<bmax; i++ ){
@@ -681,9 +693,11 @@ function draw_areashape( sn, area, paint_mode ){
 // エリアダイス
 function draw_areadice(sn,area){
 	var badge = spr[sn_red + (sn - sn_dice)];
+	var count = spr[sn_redn + (sn - sn_dice)];
 	if( game.adat[area].size==0 ){
 		spr[sn].visible = false;
 		badge.visible = false;
+		count.visible = false;
 		return;
 	}
 	spr[sn].visible = true;
@@ -695,6 +709,10 @@ function draw_areadice(sn,area){
 	// Bottom-left of the stack. cpos is in area-shape space, which is offset on the stage.
 	badge.x = Math.floor(spr[sn_area].x + cpos_x[n] - 12*nume/deno);
 	badge.y = Math.floor(spr[sn_area].y + cpos_y[n] + 10*nume/deno);
+	count.visible = game.adat[area].red > 1;
+	count.text = ""+game.adat[area].red;
+	count.x = badge.x - 15*nume/deno;	// left of the badge (the dice stack is to its right)
+	count.y = badge.y;
 }
 
 ////////////////////////////////////////////////////
@@ -741,7 +759,7 @@ function draw_player_data(){
 		spr[sn].getChildAt(0).gotoAndStop("d"+p+"0");
 	        //  Use lighter color for numbers.
 	        spr[sn].getChildAt(1).color = "#606060";
-		spr[sn].getChildAt(1).text = ""+game.player[p].area_tc;
+		spr[sn].getChildAt(1).text = ""+game.supply_income(p);	// dice this player gets per turn
 		spr[sn].getChildAt(2).text = "";
 		if( game.player[p].stock>0 ) spr[sn].getChildAt(2).text = ""+game.player[p].stock;
 	        //  Use lighter color for numbers.
@@ -889,7 +907,7 @@ function first_click(){
 	var an = clicked_area();
 	if( an<0 ) return;
 	if( game.adat[an].arm != p ) return;
-	if( game.adat[an].dice<=1 ) return;
+	if( !game.can_attack(an) ) return;
 
 	spr[sn_mes].visible = false;
 		
@@ -1358,7 +1376,7 @@ function start_battle(){
 	var an = [game.area_from,game.area_to];
 	for( i=0; i<2; i++ ){
 		battle[i].arm = game.adat[an[i]].arm;
-		battle[i].dmax = (i==0) ? game.attack_dice(an[i]) : game.adat[an[i]].dice;	// red dice don't attack
+		battle[i].dmax = game.attack_dice(an[i]);	// red dice are never rolled
 
 		// CRITICAL FIX: Reset usedice array to ensure clean state for each battle
 		// Without this, the array stays shuffled from previous battles
@@ -1706,8 +1724,6 @@ function finish_pregame(){
 // then place it. The human places by hand; AIs (and the auto-player) place with the heuristic.
 function start_ab_turn(){
 	var pn = game.jun[game.ban];
-	var grown = game.red_generate(pn);	// each red die adds a free die to its area
-	for( var g=0; g<grown.length; g++ ) draw_areadice(an2sn[grown[g]], grown[g]);
 	if( game.current_round > 0 ) game.add_supply(pn);
 	draw_player_data();
 
@@ -1754,6 +1770,13 @@ function start_placement(){
 	spr[sn_btn+4].alpha = done ? 1.0 : 0.4;
 	btn_func[4] = done ? finish_placement : null;
 
+	// AUTO-DEPLOY, left of FIGHT: places the rest of the stock with the AI heuristic
+	spr[sn_btn+9].x = view_w-255*nume/deno;
+	spr[sn_btn+9].y = ypos_mes;
+	spr[sn_btn+9].visible = true;
+	spr[sn_btn+9].alpha = done ? 0.4 : 1.0;
+	btn_func[9] = done ? null : auto_deploy;
+
 	// No diplomacy in auto-battler
 	spr[sn_btn+3].visible = false;
 	btn_func[3] = null;
@@ -1783,12 +1806,31 @@ function placement_click(){
 	start_placement();	// refresh the counter and the FIGHT button
 }
 
-function finish_placement(){
+// Drop the rest of the human's stock where the AI would put it, then return to the
+// placement screen so FIGHT is still the player's call.
+function auto_deploy(){
+	var pn = game.user;
+	hide_placement_buttons();
+	spr[sn_mes].visible = false;
+	start_dice_drop(
+		function(){ return game.place_one_smart(pn); },
+		start_placement
+	);
+}
+
+function hide_placement_buttons(){
 	spr[sn_btn+4].visible = false;
 	spr[sn_btn+4].alpha = 1.0;
+	spr[sn_btn+9].visible = false;
+	spr[sn_btn+9].alpha = 1.0;
 	spr[sn_btn+3].visible = false;
 	btn_func[3] = null;
 	btn_func[4] = null;
+	btn_func[9] = null;
+}
+
+function finish_placement(){
+	hide_placement_buttons();
 	spr[sn_mes].visible = false;
 	click_func = null;
 	if( game.pregame ){
@@ -1798,13 +1840,22 @@ function finish_placement(){
 	}
 }
 
-// End of an auto-battler turn: a red die is earned when 3 connected areas were captured
-// this turn (game.red_offer picks the triple furthest from the frontline). The 3 areas are highlighted; the human picks one,
-// AIs (and the auto-player) pick with game.choose_red_area.
+// End of an auto-battler turn: one red die is earned per group of 3 mutually touching areas the
+// player owns, bases included, re-evaluated every turn (game.red_offers packs as many disjoint triples as it can, safest first). Each triple
+// is offered in turn: its 3 areas are highlighted; the human picks one, AIs (and the
+// auto-player) pick with game.choose_red_area.
 var red_offer = null;
+var red_queue = [];
+var red_total = 0;
 function start_red_reward(){
+	red_queue = game.red_offers(game.jun[game.ban]);
+	red_total = red_queue.length;
+	next_red_offer();
+}
+
+function next_red_offer(){
 	var pn = game.jun[game.ban];
-	red_offer = game.red_offer(pn);
+	red_offer = red_queue.length ? red_queue.shift() : null;
 	if( !red_offer ){
 		start_turn_end_pause();
 		return;
@@ -1819,8 +1870,9 @@ function start_red_reward(){
 		if( !game.adat[an].red ) badge.alpha = 0.5;
 	}
 	if( is_human_controlled(pn) ){
+		var count = red_total > 1 ? " ("+(red_total-red_queue.length)+" of "+red_total+")" : "";
 		spr[sn_mes].visible = true;
-		spr[sn_mes].text = "Red die earned! Click one of the 3 flashing red areas to make it a base.";
+		spr[sn_mes].text = "Red die earned"+count+"! Click one of the 3 flashing red areas to make it a base.";
 		spr[sn_mes].color = GameConfig.darkMode ? "#ffffff" : "#000000";
 		spr[sn_mes].font = Math.floor(20*nume/deno)+"px Roboto";
 		spr[sn_mes].textAlign = "left";
@@ -1856,7 +1908,7 @@ function red_ai_wait(){
 
 function red_click(){
 	var an = clicked_area();
-	if( an<0 || red_offer.indexOf(an)<0 ) return;
+	if( an<0 || red_offer.indexOf(an)<0 || !game.can_take_red(an) ) return;
 	playSound("snd_click");
 	finish_red_reward(an);
 }
@@ -1873,7 +1925,7 @@ function finish_red_reward(an){
 	red_offer = null;
 	spr[sn_mes].visible = false;
 	click_func = null;
-	start_turn_end_pause();
+	next_red_offer();
 }
 
 function show_sudden_death_banner(){
@@ -2048,8 +2100,8 @@ function play_history(){
 	}else if( stat==1 ){
 		// 補給
 		an = game.his[replay_c].from;
-		if( game.his[replay_c].to < 0 ) game.adat[an].red = 1;	// red die placed
-		if( game.adat[an].dice < 8 ) {
+		if( game.his[replay_c].to < 0 ) game.adat[an].red++;	// red die placed (dice unchanged)
+		else if( game.adat[an].dice < 8 ) {
 			game.adat[an].dice++;
 		}
 		draw_areadice(an2sn[an],an);
@@ -2081,16 +2133,17 @@ function play_history(){
 		if( waitcount>10 ){
 			var an0 = game.his[replay_c].from;
 			var an1 = game.his[replay_c].to;
+			var keep = game.dice_kept_home(an0);
 			if( game.his[replay_c].res>0 ){
-				game.adat[an1].dice = game.adat[an0].dice-1;
-				game.adat[an0].dice = 1;
+				game.adat[an1].dice = game.adat[an0].dice-keep;
+				game.adat[an0].dice = keep;
 				game.adat[an1].arm = game.adat[an0].arm;
 				game.adat[an1].red = 0;
 				if (GameConfig.animations) {
 					playSound("snd_success");
 				}
 			}else{
-				game.adat[an0].dice = 1;
+				game.adat[an0].dice = 1;	// failed attack: down to 1, even on a base
 				if (GameConfig.animations) {
 					playSound("snd_fail");
 				}
