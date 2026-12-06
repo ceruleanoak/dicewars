@@ -131,10 +131,13 @@ var Game = function(){
 	// Stalemate tracking
 	this.STALL_N = 10;              // rounds without a capture that count as a stall
 	this.last_capture_round = 0;
+	this.PROGRESS_N = 20;           // rounds without an elimination that count as a stall
+	this.last_elimination_round = 0;
+	this.last_alive = 0;            // players alive at the last check
 	this.sudden_death = false;      // autobattler: ties go to the attacker once a stall is detected
 	this.sudden_death_round = -1;
 	this.stall_episodes = 0;
-	this.stall_log = [];            // [{round, causes}] one entry per detected stall
+	this.stall_log = [];            // [{round, kind, causes}] one entry per detected stall
 
 	// ゲーム開始（マップ作成しておくこと、pmax,userなど設定しておくこと）
 	this.start_game = function(){
@@ -164,6 +167,8 @@ var Game = function(){
 		this.turn_phase = "placement";
 		this.pregame = false;
 		this.last_capture_round = 0;
+		this.last_elimination_round = 0;
+		this.last_alive = this.pmax;
 		this.sudden_death = false;
 		this.sudden_death_round = -1;
 		this.stall_episodes = 0;
@@ -879,13 +884,25 @@ var Game = function(){
 		return res;
 	}
 
-	// A stall is STALL_N rounds with no capture. Each one is logged with its likely causes.
+	// A stall is STALL_N rounds with no capture ("no_capture"), or PROGRESS_N rounds with no
+	// elimination ("no_progress": e.g. two players trading captures forever). Each one is
+	// logged with its likely causes.
 	// In auto-battler mode the first stall switches on sudden death. Returns true when a stall is detected.
 	this.check_stall = function(){
-		if( this.current_round - this.last_capture_round < this.STALL_N ) return false;
+		var alive = this.alive_count();
+		if( alive < this.last_alive ){
+			this.last_alive = alive;
+			this.last_elimination_round = this.current_round;
+		}
+		var kind = null;
+		if( this.current_round - this.last_capture_round >= this.STALL_N ) kind = "no_capture";
+		else if( this.current_round - this.last_elimination_round >= this.PROGRESS_N ) kind = "no_progress";
+		if( kind === null ) return false;
 		this.stall_episodes++;
-		this.stall_log.push({round:this.current_round, causes:this.diagnose_stall()});
-		this.last_capture_round = this.current_round;	// start a fresh window
+		this.stall_log.push({round:this.current_round, kind:kind, causes:this.diagnose_stall()});
+		// Start fresh windows
+		this.last_capture_round = this.current_round;
+		this.last_elimination_round = this.current_round;
 		if( this.mode === "autobattler" && !this.sudden_death ){
 			this.sudden_death = true;
 			this.sudden_death_round = this.current_round;

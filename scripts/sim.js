@@ -124,11 +124,13 @@ function summarise(mode, pmax, games) {
 	const stalled = games.filter(r => r.stallEpisodes > 0);
 	const sd = games.filter(r => r.suddenDeathRound >= 0);
 	const sdResolved20 = sd.filter(r => r.winner >= 0 && r.rounds - r.suddenDeathRound <= 20);
+	const kinds = { no_capture: 0, no_progress: 0 };
 	const causes = { all_borders_8: 0, top_rule_blocked: 0, turtle_blocked: 0, alliance_blocked: 0, outgunned: 0, stock_capped: 0, no_pairs: 0 };
 	let episodes = 0;
 	for (const r of games) {
 		for (const e of r.stallLog) {
 			episodes++;
+			kinds[e.kind]++;
 			const c = e.causes;
 			if (c.all_borders_8) causes.all_borders_8++;
 			if (c.top_rule_blocked > 0) causes.top_rule_blocked++;
@@ -146,6 +148,7 @@ function summarise(mode, pmax, games) {
 		unresolved: games.length - finished.length,
 		gamesWithStall: stalled.length,
 		stallEpisodes: episodes,
+		kinds,
 		causes,
 		roundsP50: quantile(rounds, 0.5),
 		roundsP90: quantile(rounds, 0.9),
@@ -175,11 +178,11 @@ function main() {
 		console.log(`| ${r.mode} | ${r.players} | ${r.games} | ${pct(r.finished, r.games)} | ${pct(r.finishedNoStall, r.games)} | ${r.unresolved} | ${pct(r.gamesWithStall, r.games)} | ${r.roundsP50}/${r.roundsP90} | ${pct(r.firstPlayerWins, r.finished)} (${(100 / r.players).toFixed(1)}%) | ${r.suddenDeathGames} → ${r.suddenDeathResolvedIn20} |`);
 	}
 	console.log("\nStall causes (stall episodes in which the condition held; one episode can have several):\n");
-	console.log("| mode | P | episodes | all borders 8 | top rule | turtle | alliance | outgunned | stock capped | no attackable pairs |");
-	console.log("|---|---|---|---|---|---|---|---|---|---|");
+	console.log("| mode | P | episodes | no capture | no progress | all borders 8 | top rule | turtle | alliance | outgunned | stock capped | no attackable pairs |");
+	console.log("|---|---|---|---|---|---|---|---|---|---|---|---|");
 	for (const r of rows) {
 		const c = r.causes;
-		console.log(`| ${r.mode} | ${r.players} | ${r.stallEpisodes} | ${c.all_borders_8} | ${c.top_rule_blocked} | ${c.turtle_blocked} | ${c.alliance_blocked} | ${c.outgunned} | ${c.stock_capped} | ${c.no_pairs} |`);
+		console.log(`| ${r.mode} | ${r.players} | ${r.stallEpisodes} | ${r.kinds.no_capture} | ${r.kinds.no_progress} | ${c.all_borders_8} | ${c.top_rule_blocked} | ${c.turtle_blocked} | ${c.alliance_blocked} | ${c.outgunned} | ${c.stock_capped} | ${c.no_pairs} |`);
 	}
 }
 
