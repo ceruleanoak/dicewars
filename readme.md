@@ -89,3 +89,22 @@ attack "uphill".
 
 There may be a few more subtleties to how the computer players move,
 but the above outline should enable you to learn to play well.
+
+## This fork
+
+This fork adds the following to Dice Wars Reloaded.
+
+### Auto-battler mode
+
+Start it with the **AUTO-BATTLE** button on the title screen.
+
+*  **Setup:** every area starts with 2 dice. Before the first battle, you place your share of the remaining dice yourself, one click per die.
+*  **Your turn:** at the start of each turn you receive your supply: one die for each territory in your largest connected group, counted after the other players have moved. You place those dice, press FIGHT, and your attacks then run automatically.
+*  **Diplomacy:** still available while you are placing dice.
+*  **Stalemates:** if 10 rounds pass with no capture, or 20 rounds pass with no player eliminated, sudden death begins. From then on, ties go to the attacker.
+
+### Testing tools
+
+*  **Watch the computer play:** add `?autoplay=1` to the game URL and the computer plays your seat too. Options: `mode=autobattler`, `games=N`, `players=2..8`, `speed=N`, `maxrounds=N`. Results go to `window.__autoplayLog`; the comment at the top of `reloaded/autoplay.js` has the details.
+*  **Simulate in bulk:** `node scripts/sim.js --games 300 --mode both` plays computer-only games without a browser. It reports game length, stalls and their causes, and first-player advantage.
+*  **Run locally:** `cd reloaded && python3 -m http.server 8000`, then open http://localhost:8000.
