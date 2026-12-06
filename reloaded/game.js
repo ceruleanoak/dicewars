@@ -140,6 +140,8 @@ var Game = function(){
 	this.CLUSTER_MIN = 3;            // enemy groups of this many connected areas are targets
 	this.CLUSTER_BONUS = 2;          // attack priority for hitting one (base priority is 1)
 	this.LEADER_BONUS = 2;           // attack priority for hitting a player with over 40% of all dice
+	this.RED_BONUS = 100;            // attack priority per red die on the target: capturing a base destroys
+	                                 // its red dice (each is +1 supply a turn), so it outranks every other bonus
 	this.CAUTIOUS_BACK_SHARE = 0.5;  // share of a cautious player's dice placed behind the frontline	// no 2-player auto-battles
 	this.last_elimination_round = 0;
 	this.last_alive = 0;            // players alive at the last check
@@ -649,6 +651,8 @@ var Game = function(){
 				var priority = 1;  // Base priority
 
 				if( ab ){
+					// Destroy enemy bases first; more red dice on the target ranks higher
+					priority += this.RED_BONUS * this.adat[j].red;
 					// Break up enemy clusters: more priority the more areas the capture cuts off
 					if( cluster_cut[j] === undefined ) cluster_cut[j] = this.cluster_cut(j);
 					if( cluster_cut[j] >= 0 ) priority += this.CLUSTER_BONUS + cluster_cut[j];
