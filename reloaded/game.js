@@ -1,33 +1,33 @@
 var AreaData = function(){
-	this.size=0;		// 0.不在 1～
-	this.cpos=0;		// 中心セル
-	this.arm=0;		// 属軍
-	this.dice=0;		// サイコロ数
+	this.size=0;		// 0 = unused, 1+ = in use
+	this.cpos=0;		// center cell
+	this.arm=0;		// owning army
+	this.dice=0;		// number of dice
 	this.red=0;		// auto-battler: red dice (a base) on the area, kept beside its normal dice (not counted in dice). Can stack.
 	this.seq=0;		// capture order (0 = held since the start); breaks ties between red triples
 	
-	// 中心地を決めるための変数
+	// variables used to find the center
 	this.left=0;
 	this.right=0;
 	this.top=0;
 	this.bottom=0;
-	this.cx=0;		// left,right 中間地
-	this.cy=0;		// top,bottom 中間地
+	this.cx=0;		// midpoint of left,right
+	this.cy=0;		// midpoint of top,bottom
 	this.len_min=0;
 
-	// 周囲のライン用
-	this.line_cel = new Array(100);	// セル
-	this.line_dir = new Array(100);	// 方向(0～5)
-	this.join = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];	// 隣接フラグ32個
+	// for the border outline
+	this.line_cel = new Array(100);	// cells
+	this.line_dir = new Array(100);	// directions (0-5)
+	this.join = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];	// 32 adjacency flags
 }
 
 
 var PlayerData = function(){
-	this.area_c=0;	// エリア数
-	this.area_tc=0;	// 隣接エリア最大数
-	this.dice_c=0;	// ダイス総数
-	this.dice_jun=0;	// ダイス数順位
-	this.stock=0;		// ストックダイス
+	this.area_c=0;	// number of areas
+	this.area_tc=0;	// largest group of connected areas
+	this.dice_c=0;	// total dice
+	this.dice_jun=0;	// rank by dice count
+	this.stock=0;		// stocked dice
 }
 
 var JoinData = function(){
@@ -35,15 +35,15 @@ var JoinData = function(){
 }
 
 var HistoryData = function(){
-	this.from=0;	// 攻撃元エリア、補給エリア
-	this.to=0;		// 攻撃先エリア、０は補給フラグ
-	this.res=0;		// 結果　０攻撃失敗、１占領
+	this.from=0;	// attacking area, or supplied area
+	this.to=0;		// target area; 0 flags a supply step
+	this.res=0;		// result: 0 = attack failed, 1 = captured
 }
 
 var Game = function(){
 	var i,j;
 
-	// メソッド 隣のセル番号を返す
+	// Method: returns the index of the neighboring cell
 	this.next_cel = function( opos, dir ){
 		var ox = opos%this.XMAX;
 		var oy = Math.floor(opos/this.XMAX);
@@ -51,12 +51,12 @@ var Game = function(){
 		var ax=0;
 		var ay=0;
 		switch(dir){
-			case 0: ax=f; ay=-1; break;	// 右上
-			case 1: ax=1; break;	// 右
-			case 2: ax=f; ay=1;break;	// 右下
-			case 3: ax=f-1; ay=1;break;	// 左下
-			case 4: ax=-1; break;	// 左
-			case 5: ax=f-1; ay=-1; break;	// 左上
+			case 0: ax=f; ay=-1; break;	// upper right
+			case 1: ax=1; break;	// right
+			case 2: ax=f; ay=1;break;	// lower right
+			case 3: ax=f-1; ay=1;break;	// lower left
+			case 4: ax=-1; break;	// left
+			case 5: ax=f-1; ay=-1; break;	// upper left
 		}
 		var x = ox+ax;
 		var y = oy+ay;
@@ -65,49 +65,49 @@ var Game = function(){
 	}
 
 	
-	// セルデータ
+	// Cell data
 	this.XMAX=28;
 	this.YMAX=32;
 	this.cel_max = this.XMAX * this.YMAX;
 	this.cel = new Array(this.cel_max);
-	// 隣接セルを入れた配列
+	// Array of neighboring cells
 	this.join = new Array(this.cel_max);
 	for( i=0; i<this.cel_max; i++ ){
 		this.join[i] = new JoinData();
 		for( j=0; j<6; j++ ) this.join[i].dir[j] = this.next_cel(i,j);
 	}
-	// エリアデータ
-	this.AREA_MAX = 32;	// 最大エリア数
+	// Area data
+	this.AREA_MAX = 32;	// maximum number of areas
 	this.adat = new Array();
 	for( i=0; i<32; i++ ) this.adat[i] = new AreaData();
-	// マップ作成時に使う
-	this.num = new Array(this.cel_max);		// エリア通番
+	// Used while generating the map
+	this.num = new Array(this.cel_max);		// area serial numbers
 	for( i=0; i<this.cel_max; i++ ) this.num[i] = i;
-	this.rcel = new Array(this.cel_max);		// 隣接セル
+	this.rcel = new Array(this.cel_max);		// neighboring cells
 	
-	this.next_f = new Array(this.cel_max);	// 浸透時に使う周囲セル
-	this.alist = new Array(this.AREA_MAX);	// エリアリスト
-	this.chk = new Array(this.AREA_MAX);		// エリア描画線用
-	this.tc = new Array(this.AREA_MAX);		// 隣接エリア数で使用
-	// ゲームデータ
-	this.pmax=7;		// プレイヤー数
-	this.user=0;		// ユーザープレイヤー
-	this.put_dice=3;	// 配置ダイス平均数
-	this.jun = [0,1,2,3,4,5,6,7];			// 順番
-	this.ban = 0;			// 手番 現在のプレイヤーは player = jun[ban];
-	this.area_from=0;	// 攻撃元
-	this.area_to=0;		// 攻撃先
-	this.defeat=0;		// 0.攻撃失敗　1.攻撃成功
-	// プレイヤーデータ
+	this.next_f = new Array(this.cel_max);	// surrounding cells used while growing areas
+	this.alist = new Array(this.AREA_MAX);	// area list
+	this.chk = new Array(this.AREA_MAX);		// for drawing area borders
+	this.tc = new Array(this.AREA_MAX);		// used when counting connected areas
+	// Game data
+	this.pmax=7;		// number of players
+	this.user=0;		// human player
+	this.put_dice=3;	// average dice placed per area
+	this.jun = [0,1,2,3,4,5,6,7];			// turn order
+	this.ban = 0;			// turn index; the current player is player = jun[ban];
+	this.area_from=0;	// attacking area
+	this.area_to=0;		// target area
+	this.defeat=0;		// 0 = attack failed, 1 = attack succeeded
+	// Player data
 	this.player = new Array(8);
-	this.STOCK_MAX=64;	// 最大ストック数
-	// COM思考
+	this.STOCK_MAX=64;	// maximum stocked dice
+	// Computer AI
 	this.list_from = new Array(this.AREA_MAX*this.AREA_MAX);
 	this.list_to = new Array(this.AREA_MAX*this.AREA_MAX);
-	// 履歴
+	// History
 	this.his = new Array();
 	this.his_c = 0;
-	// 初期配置
+	// Initial placement
 	this.his_arm = new Array(this.AREA_MAX);
 	this.his_dice = new Array(this.AREA_MAX);
 	// Alliances
@@ -157,20 +157,20 @@ var Game = function(){
 	this.red_placed = 0;            // red dice placed this game (for reports)
 	this.AB_SUPPLY = 2;             // auto-battler: base dice every player gets each turn (plus 1 per red die it owns)
 
-	// ゲーム開始（マップ作成しておくこと、pmax,userなど設定しておくこと）
+	// Start the game (generate the map and set pmax, user, etc. first)
 	this.start_game = function(){
 		var i;
-		// 順番シャッフル
+		// Shuffle the turn order
 		for( i=0; i<8; i++ ) this.jun[i] = i;
 		for( i=0; i<this.pmax; i++ ){
 			var r = Math.floor(Math.random()*this.pmax);
 			var tmp=this.jun[i]; this.jun[i]=this.jun[r]; this.jun[r]=tmp;
 		}
 		this.ban = 0;
-		// プレイヤーデータ作成
+		// Build player data
 		for( i=0; i<8; i++ ) this.player[i] = new PlayerData();
 		for( i=0; i<8; i++ ) this.set_area_tc(i);
-		// 履歴
+		// History
 		this.his_c = 0;
 		for( i=0; i<this.AREA_MAX; i++ ){
 			this.his_arm[i] = this.adat[i].arm;
@@ -259,7 +259,7 @@ var Game = function(){
 		return this.player[pn].dice_c/(sum||1) < 0.15 && this.player[pn].area_c < 8;
 	}
 
-	// 隣接エリア最大数
+	// largest group of connected areas
 	this.set_area_tc = function( pn ){
 		this.player[pn].area_tc = 0;
 		var i,j;
@@ -298,7 +298,7 @@ var Game = function(){
 	}
 	
 	/////////////////////////////////////////////////////////////////////
-	// 現在のプレイヤーを返す
+	// Returns the current player
 	/////////////////////////////////////////////////////////////////////
 
 	this.get_pn = function(){
@@ -306,27 +306,27 @@ var Game = function(){
 	}
 
 	/////////////////////////////////////////////////////////////////////
-	// マップ作成
+	// Generate the map
 	/////////////////////////////////////////////////////////////////////
 
 	this.make_map = function(){
 		var i,j,k,c,an;
 		
-		// 通番シャッフル
+		// Shuffle the serial numbers
 		for( i=0; i<this.cel_max; i++ ){
 			var r = Math.floor(Math.random()*this.cel_max);
 			var tmp=this.num[i]; this.num[i]=this.num[r]; this.num[r]=tmp;
 		}
-		// セル初期化
+		// Initialize cells
 		for( i=0; i<this.cel_max; i++ ){
 			this.cel[i] = 0;
-			this.rcel[i] = 0;	// 隣接セル
+			this.rcel[i] = 0;	// neighboring cells
 		}
-		var an = 1;	// エリア番号
-		this.rcel[Math.floor(Math.random()*this.cel_max)] = 1;	// 最初のセル
+		var an = 1;	// area number
+		this.rcel[Math.floor(Math.random()*this.cel_max)] = 1;	// first cell
 		
 		while( 1 ){
-			// 浸透開始セルを決める
+			// Pick the cell to start growing from
 			var pos;
 			var min = 9999;
 			for( i=0; i<this.cel_max; i++ ){
@@ -338,13 +338,13 @@ var Game = function(){
 			}
 			if( min == 9999 ) break;
 
-			// 浸透開始
+			// Start growing
 			var ret = this.percolate( pos, 8, an );
 			if( ret == 0 ) break;
 			an++;
 			if( an >= this.AREA_MAX ) break;
 		}
-		// 海で、面積１のセルを無くす
+		// Fill single-cell gaps of sea
 		for( i=0; i<this.cel_max; i++ ){
 			if( this.cel[i] > 0 ) continue;
 			var pos;
@@ -357,15 +357,15 @@ var Game = function(){
 			}
 			if( f==0 ) this.cel[i] = a;
 		}
-		// エリアデータ初期化
+		// Initialize area data
 		for( i=0; i<this.AREA_MAX; i++ ) this.adat[i] = new AreaData();
 
-		// 面積
+		// Size
 		for( i=0; i<this.cel_max; i++ ){
 			an = this.cel[i];
 			if( an>0 ) this.adat[an].size++;
 		}
-		// 面積10以下のエリアを消す
+		// Remove areas of size 10 or less
 		for( i=1; i<this.AREA_MAX; i++ ){
 			if( this.adat[i].size <= 5 ) this.adat[i].size = 0;
 		}
@@ -374,7 +374,7 @@ var Game = function(){
 			if( this.adat[an].size == 0 ) this.cel[i] = 0;
 		}
 
-		// エリアの中心地を決める
+		// Find the center of each area
 		for( i=1; i<this.AREA_MAX; i++ ){
 			this.adat[i].left = this.XMAX;
 			this.adat[i].right = -1;
@@ -405,7 +405,7 @@ var Game = function(){
 			for( j=0; j<this.XMAX; j++ ){
 				an = this.cel[c];
 				if( an>0 ){
-					// 中心地からの距離（境界線近くはなるべく避ける）
+					// distance from the center (stay away from borders where possible)
 					x = this.adat[an].cx-j; if( x<0 ) x = -x;
 					y = this.adat[an].cy-i; if( y<0 ) y = -y;
 					len = x+y;
@@ -416,13 +416,13 @@ var Game = function(){
 							var an2 = this.cel[pos];
 							if( an2 != an ){
 								f=1;
-								// ついでに隣接データも作成
+								// build adjacency data at the same time
 								this.adat[an].join[an2] = 1;
 							}
 						}
 					}
 					if( f ) len += 4;
-					// 距離が近いものを中心地とする
+					// the closest cell becomes the center
 					if( len < this.adat[an].len_min ){
 						this.adat[an].len_min = len;
 						this.adat[an].cpos = i*this.XMAX+j;
@@ -432,14 +432,14 @@ var Game = function(){
 			}
 		}
 
-		// エリア属軍を決める
+		// Assign each area to an army
 		for( i=0; i<this.AREA_MAX; i++ ){
 			this.adat[i].arm = -1;
 			this.adat[i].red = 0;
 			this.adat[i].seq = 0;
 		}
-		var arm=0;	// 属軍
-		var alist = new Array(this.AREA_MAX);	// エリアリスト
+		var arm=0;	// owning army
+		var alist = new Array(this.AREA_MAX);	// area list
 		while( 1 ){
 			var c = 0;
 			for( i=1; i<this.AREA_MAX; i++ ){
@@ -453,7 +453,7 @@ var Game = function(){
 			this.adat[an].arm = arm;
 			arm++; if( arm>=this.pmax ) arm=0;
 		}
-		// エリア描画線のデータ作成
+		// Build area border data
 		for( i=0; i<this.AREA_MAX; i++ ) this.chk[i] = 0;
 		for( i=0; i<this.cel_max; i++ ){
 			var area = this.cel[i];
@@ -470,7 +470,7 @@ var Game = function(){
 				}
 			}
 		}
-		// ダイス配置
+		// Place dice
 		var anum = 0;
 		for( i=1; i<this.AREA_MAX; i++ ){
 			if( this.adat[i].size > 0 ){
@@ -501,45 +501,45 @@ var Game = function(){
 		
 	}
 	/////////////////////////////////////////////////////////////////////
-	// 浸透してエリアを作る
+	// Grow an area outward from a cell
 	this.percolate = function( pt, cmax, an ){
 		if( cmax < 3 ) cmax = 3;
 
 		var i,j,k;
-		var opos = pt;	// スタートセル
+		var opos = pt;	// starting cell
 
-		//	隣接フラグ
+		//	adjacency flags
 		for(i=0; i<this.cel_max; i++ ) this.next_f[i]=0; 
 
-		var c = 0;			// セル数
+		var c = 0;			// cell count
 		while( 1 ){
 			this.cel[opos] = an;
 			c++;
-			// 周囲セル
+			// surrounding cells
 			for( i=0; i<6; i++ ){
 				var pos = this.join[opos].dir[i];
 				if( pos<0 ) continue;
 				this.next_f[pos] = 1;
 			}
-			// 周囲セルで最小通番を次のセルにする
+			// The surrounding cell with the lowest serial number becomes the next cell
 			var min = 9999;
 			for( i=0; i<this.cel_max; i++ ){
-				if( this.next_f[i] == 0 ) continue;	// 隣接してない
-				if( this.cel[i] > 0 ) continue;	// すでにエリア化
-				if( this.num[i] > min ) continue;	// 最小通番でない
+				if( this.next_f[i] == 0 ) continue;	// not adjacent
+				if( this.cel[i] > 0 ) continue;	// already part of an area
+				if( this.num[i] > min ) continue;	// not the lowest serial number
 				min = this.num[i];
 				opos = i;
 			}
 			if( min == 9999 ) break;
-			if( c>=cmax ) break;	// 与えられた面積を超えた
+			if( c>=cmax ) break;	// reached the requested size
 		}
-		// 隣接セルを加える
+		// Add the neighboring cells
 		for( i=0; i<this.cel_max; i++ ){
 			if( this.next_f[i] == 0 ) continue;
-			if( this.cel[i] > 0 ) continue;		// すでにエリア化
+			if( this.cel[i] > 0 ) continue;		// already part of an area
 			this.cel[i] = an;
 			c++;
-			// さらに隣接セルを次のエリアの候補とする
+			// and mark their neighbors as candidates for the next area
 			for( k=0; k<6; k++ ){
 				var pos = this.join[i].dir[k];
 				if( pos<0 ) continue;
@@ -549,21 +549,21 @@ var Game = function(){
 		return c;
 	}
 	/////////////////////////////////////////////////////////////////////
-	// エリア描画線データ作成
+	// Build area border data
 	this.set_area_line = function( old_cel, old_dir ){
 		var c = old_cel;
 		var d = old_dir;
-		var area = this.cel[c];	// エリア番号
+		var area = this.cel[c];	// area number
 		var cnt = 0;
 		this.adat[area].line_cel[cnt] = c;
 		this.adat[area].line_dir[cnt] = d;
 		cnt++;
 		for( var i=0; i<100; i++ ){
-			d++; if( d>=6 ) d=0;	// 方向加算
+			d++; if( d>=6 ) d=0;	// next direction
 			var n = this.join[c].dir[d];
 			if( n>=0 ){
 				if( this.cel[n] == area ){
-					// 隣が同じエリアの場合、セル移動、方向マイナス２
+					// If the neighbor is in the same area, move to it and turn back two directions
 					c = n;
 					d-=2; if( d<0 ) d+=6;
 				}
@@ -576,12 +576,12 @@ var Game = function(){
 	}
 	
 	/////////////////////////////////////////////////////////////////////
-	// COM思考
+	// Computer AI
 	this.com_thinking = function(){
 		var i,j,k;
-		// エリア数、ダイス総数チェック
+		// Count areas and total dice
 		var sum = this.count_players();
-		// ダイス順位
+		// Dice ranking
 		for( i=0; i<8; i++ ) this.player[i].dice_jun = i;
 		for( i=0; i<8-1; i++ ){
 			for( j=i+1; j<8; j++ ){
@@ -592,7 +592,7 @@ var Game = function(){
 				}
 			}
 		}
-		// ダントツトップ目
+		// Find a runaway leader
 		var top = -1;
 		for( i=0; i<8; i++ ){
 			if( this.player[i].dice_c > sum*2/5 ) top = i;
@@ -604,7 +604,7 @@ var Game = function(){
 		// Auto-battler: no attack the player could make is held back (see LEADER_BONUS etc.)
 		var ab = this.mode === "autobattler";
 
-		// 攻撃元、攻撃先のリストを作り、ランダムで決める
+		// List possible attacker/target pairs, then pick one at random
 		var list_from = new Array(this.AREA_MAX*this.AREA_MAX);
 		var list_to = new Array(this.AREA_MAX*this.AREA_MAX);
 		var list_priority = new Array(this.AREA_MAX*this.AREA_MAX);  // Priority weighting
@@ -625,21 +625,21 @@ var Game = function(){
 				// Alliance check: Skip if target is allied with current player
 				var target_owner = this.adat[j].arm;
 				if( this.are_allied(pn, target_owner) ) continue;
-				if( this.adat[j].dice > atk ) continue;	// 敵が多勢
+				if( this.adat[j].dice > atk ) continue;	// enemy has more dice
 
-				if( top>=0 && !ab ){	// ダントツがいて、２着以下から２着以下
+				if( top>=0 && !ab ){	// if there is a runaway leader, skip attacks between two non-leaders
 					if( this.adat[i].arm!=top && this.adat[j].arm!=top ) continue;
 				}
 
 				// Endgame turtling: If losing, only attack with overwhelming advantage (3+ dice advantage)
 				if( is_losing && !ab && atk < this.adat[j].dice + 3 ) continue;
 
-				// 敵と同数の場合
+				// When the enemy has the same number of dice
 				if( this.adat[j].dice == atk ){
 					var en = this.adat[j].arm;
 					var f=0;
-					if( this.player[pn].dice_jun == 0 ) f=1;		// 自分がトップの時は仕掛ける
-					if( this.player[en].dice_jun == 0 ) f=1;		// 相手がトップの時は仕掛ける
+					if( this.player[pn].dice_jun == 0 ) f=1;		// attack if I am in first place
+					if( this.player[en].dice_jun == 0 ) f=1;		// attack if the enemy is in first place
 					if( Math.random()*10>1 ) f=1;
 					if( this.sudden_death ) f=1;	// ties win for the attacker in sudden death
 					if( ab ) f=1;
@@ -753,7 +753,7 @@ var Game = function(){
 	}
 	
 	/////////////////////////////////////////////////////////////////////
-	// 履歴に追加
+	// Append to history
 	this.set_his = function( from, to, res ){
 		this.his[this.his_c] = new HistoryData();
 		this.his[this.his_c].from = from;

@@ -3,7 +3,7 @@ var canvas, stage;
 var builder;
 var touchdev = false;
 
-// イベント関数
+// Event function
 var timer_func = new Function();	timer_func = null;
 var click_func = new Function();	click_func = null;
 var move_func = new Function();		move_func = null;
@@ -11,30 +11,30 @@ var release_func = new Function();	release_func = null;
 var waitcount=0;
 var stat=0;
 
-// ゲームオブジェクト
+// Game object
 var game = new Game();
 
-// 表示位置
-var org = {view_w:840,view_h:840,cel_w:27,cel_h:18,ypos_mes:688,ypos_arm:770};	// オリジナルサイズ
+// Display positions
+var org = {view_w:840,view_h:840,cel_w:27,cel_h:18,ypos_mes:688,ypos_arm:770};	// original size
 var nume = 1;
 var deno = 1;
 var view_w,view_h;
-var cel_w,cel_h;	// カードの大きさと
-var ypos_mes;		// メッセージ、戦闘ダイスの位置
-var ypos_arm;		// 各軍のステータス表示位置
-var dot;			// 1ドットの大きさ
+var cel_w,cel_h;	// cell size
+var ypos_mes;		// position of messages and battle dice
+var ypos_arm;		// position of each army's status
+var dot;			// size of one pixel
 
-// セル描画位置
+// Cell draw positions
 var cpos_x = new Array();
 var cpos_y = new Array();
 
-// スプライト
+// Sprites
 var spr = new Array();
 
-// スプライト番号
+// Sprite numbers
 var sn_area = 0;
-var sn_from = 0;	// 攻撃元エリアのスプライト番号
-var sn_to = 0;	// 攻撃先エリアのスプライト番号
+var sn_from = 0;	// sprite number of the attacking area
+var sn_to = 0;	// sprite number of the target area
 var sn_dice = 0;
 var sn_red = 0;	// red die badges, one per dice sprite (auto-battler)
 var sn_redn = 0;	// red die stack counts, one per badge
@@ -50,33 +50,33 @@ var sn_pmax = 0;
 var sn_load = 0;
 var sn_mes = 0;
 var sn_btn = 0;
-var sn_max = 0;	// 最大数
+var sn_max = 0;	// total count
 
-var prio = new Array();		// エリアダイスの表示順
-var an2sn = new Array();	// エリア番号からダイススプライト番号を返す
+var prio = new Array();		// draw order of area dice
+var an2sn = new Array();	// maps an area number to its dice sprite number
 
-// ボタン
+// Buttons
 var bmax = 0;
 var activebutton = -1;
 var btn_func = new Array();
 
-// バトルクラス
+// Battle class
 var Battle = function(){
-	this.dn = 0;	// ダイス番号(止めるべき位置)
-	this.arm = 0;	// ダイス色
-	this.dmax = 0;	// ダイス数
+	this.dn = 0;	// die face (where it should stop)
+	this.arm = 0;	// dice color
+	this.dmax = 0;	// number of dice
 	this.deme = [0,0,0,0,0,0,0,0];
 	this.sum = 0;
-	this.fin = [0,0,0,0,0,0,0,0];	// 終了フラグ
-	this.usedice = [0,1,2,3,4,5,6,7];	// 使うダイス
+	this.fin = [0,0,0,0,0,0,0,0];	// finished flags
+	this.usedice = [0,1,2,3,4,5,6,7];	// dice in use
 }
 var battle = new Array();
-var bturn = 0;	// バトル用ターン
+var bturn = 0;	// turn used during battle
 
-// 履歴の再生用
+// For history replay
 var replay_c=0;
 
-// サウンド関係
+// Sound
 var soundon = false;  // Will be set from GameConfig in init()
 var manifest = [
 	{"src":"./sound/button.wav",	"id":"snd_button"},
@@ -89,12 +89,12 @@ var manifest = [
 	{"src":"./sound/success.wav",	"id":"snd_success"}
 ];
 
-// 縮尺に合わせてリサイズ
+// Resize to the current scale
 function resize(n){
 	return n*nume/deno;
 }
 
-// 起動
+// Startup
 window.addEventListener("load", init);
 function init() {
 	var i,j,c,n;
@@ -112,7 +112,7 @@ function init() {
 	} else {
 		soundon = GameConfig.soundEnabled;
 	}
-	// 表示位置
+	// Display positions
 	var iw = window.innerWidth;
 	var ih = window.innerHeight;
 	if( iw/org.view_w<ih/org.view_h ){
@@ -133,10 +133,10 @@ function init() {
 	dot = 1*nume/deno;
 	for( i=0; i<2; i++ ) battle[i] = new Battle();
 
-	// スプライト番号
+	// Sprite numbers
 	var sn = 0;
 
-	// セルの位置
+	// Cell positions
 	c=0;
 	for( i=0; i<game.YMAX; i++ ){
 		for( j=0; j<game.XMAX; j++ ){
@@ -147,7 +147,7 @@ function init() {
 		}
 	}
 	
-	// エリア描画 +2 (攻撃元と攻撃先)
+	// Area shapes, +2 (attacking and target areas)
 	sn_area = sn;
 	for( i=0; i<game.AREA_MAX+2; i++ ){
 		spr[sn] = new createjs.Shape();
@@ -156,10 +156,10 @@ function init() {
 		stage.addChild(spr[sn]);
 		sn++;
 	}
-	sn_from = sn_area + game.AREA_MAX;	// 攻撃元エリアのスプライト番号
-	sn_to = sn_area + game.AREA_MAX+1;	// 攻撃先エリアのスプライト番号
+	sn_from = sn_area + game.AREA_MAX;	// sprite number of the attacking area
+	sn_to = sn_area + game.AREA_MAX+1;	// sprite number of the target area
 	
-	// エリアダイス
+	// Area dice
 	sn_dice = sn;
 	builder = new createjs.SpriteSheetBuilder();
 	var mc = new lib.areadice();
@@ -193,17 +193,17 @@ function init() {
 		stage.addChild(spr[sn]);
 		sn++;
 	}
-	// エリアダイス表示順
+	// Area dice draw order
 	for( i=0; i<game.AREA_MAX; i++ ){
 		prio[i] = new Object();
 		prio[i].an = i;
-		prio[i].cpos = 0;	// 後で使う
+		prio[i].cpos = 0;	// used later
 	}
 	
-	// マップ以外のスプライト番号(一括で消すため)
+	// Sprite number where non-map sprites start (so they can be hidden together)
 	sn_info = sn;
 	
-	// プレイヤー状態
+	// Player status
 	sn_ban = sn;
 	spr[sn] = new lib.mc();
 	stage.addChild(spr[sn]);
@@ -233,7 +233,7 @@ function init() {
 		sn++;
 	}
 	
-	// バトルダイス
+	// Battle dice
 	sn_battle = sn;
 	spr[sn] = new createjs.Container();
 	spr[sn].y = ypos_mes;
@@ -264,7 +264,7 @@ function init() {
 	stage.addChild(spr[sn]);
 	sn++;
 	
-	// 供給ダイス
+	// Supply dice
 	sn_supply = sn;
 	spr[sn] = new createjs.Container();
 	spr[sn].y = ypos_mes;
@@ -307,14 +307,14 @@ function init() {
 	stage.addChild(spr[sn]);
 	sn++;
 	
-	// タイトル画面
+	// Title screen
 	sn_title = sn;
 	spr[sn] = new lib.mc();
 	spr[sn].scaleX = spr[sn].scaleY = nume/deno;
 	stage.addChild(spr[sn]);
 	sn++;
 	
-	// プレイヤー数設定
+	// Player count setting
 	sn_pmax = sn;
 	spr[sn] = new createjs.Container();
 	for( i=0; i<7; i++ ){
@@ -329,13 +329,13 @@ function init() {
 	stage.addChild(spr[sn]);
 	sn++;
 	
-	// Loading用(web フォントを読んでおくため)
+	// For loading (so the web font loads first)
 	sn_load = sn;
 	spr[sn] = new createjs.Text("Now loading...", Math.floor(24*nume/deno)+"px Anton", "#000000");
 	stage.addChild(spr[sn]);
 	sn++;
 
-	// 汎用メッセージ
+	// General message
 	sn_mes = sn;
 	spr[sn] = new createjs.Text("Now loading...", Math.floor(30*nume/deno)+"px Roboto", "#000000");
 	spr[sn].textAlign = "center";
@@ -343,7 +343,7 @@ function init() {
 	stage.addChild(spr[sn]);
 	sn++;
 	
-	// ボタン
+	// Buttons
 	var btxt = ["START","TOP PAGE","YES","NO","END TURN","TITLE","HISTORY","SETTINGS","AUTO-BATTLE","AUTO-DEPLOY"];
 	bmax = btxt.length;
 	sn_btn = sn;
@@ -362,12 +362,12 @@ function init() {
 		spr[sn].scaleY = nume/deno;
 		spr[sn].visible = true;
 		sn++;
-		// ボタン関数
+		// Button handlers
 		btn_func[i] = new Function();
 		btn_func[i] = null;
 	}
 
-	// スプライト枚数
+	// Sprite count
 	sn_max = sn;
 	for( i=0; i<sn_max; i++ ) spr[i].visible = false;
 	
@@ -400,7 +400,7 @@ function handleComplete(event){
 }
 var instance = new Array();
 function startSound(soundid){
-	instance[soundid] = createjs.Sound.createInstance(soundid); // SoundJSのインスタンスを再生(idを指定)
+	instance[soundid] = createjs.Sound.createInstance(soundid); // play the SoundJS instance (by id)
 }
 function playSound(soundid){
 	if( !soundon ) return;
@@ -411,20 +411,20 @@ function playSound(soundid){
 }
 
 ////////////////////////////////////////////////////
-// イベントリスナー群
+// Event listeners
 ////////////////////////////////////////////////////
 
 function mouseDownListner(e) {
 	if( click_func != null ){ click_func(e); }
-	canvas.style.cursor="default";  // マウスカーソルの変更
+	canvas.style.cursor="default";  // change the mouse cursor
 }
 function mouseMoveListner(e) {
 	if( move_func != null ){ move_func(e); }
-	canvas.style.cursor="default";  // マウスカーソルの変更
+	canvas.style.cursor="default";  // change the mouse cursor
 }
 function mouseUpListner(e) {
 	if( release_func != null ){ release_func(e); }
-	canvas.style.cursor="default";  // マウスカーソルの変更
+	canvas.style.cursor="default";  // change the mouse cursor
 	if( activebutton>=0 ){
 		if( btn_func[activebutton] != null ){
 			playSound("snd_button");
@@ -440,7 +440,7 @@ function onTick() {
 	check_button();
 }
 
-// ボタン
+// Buttons
 function check_button(){
 	var i,sn;
 	var n=-1;
@@ -482,7 +482,7 @@ function fake_loading(){
 }
 
 ////////////////////////////////////////////////////
-// タイトル画面
+// Title screen
 ////////////////////////////////////////////////////
 
 function start_title(){
@@ -515,7 +515,7 @@ function start_title(){
 	
 	remove_sudden_death_banner();
 
-	// ボタン
+	// Buttons
 	spr[sn_btn+0].x = resize(640);
 	spr[sn_btn+0].y = resize(300);
 	spr[sn_btn+0].visible = true;
@@ -569,7 +569,7 @@ function update_autobattle_button(){
 }
 
 ////////////////////////////////////////////////////
-// マップ作成画面
+// Map generation screen
 ////////////////////////////////////////////////////
 
 function make_map(){
@@ -580,7 +580,7 @@ function make_map(){
 	game.make_map();
 	if( game.mode === "autobattler" ) game.setup_autobattler_board();
 	
-	// ダイスの表示順
+	// Dice draw order
 	for( i=0; i<game.AREA_MAX; i++ ){
 		n = prio[i].an;
 		prio[i].cpos = game.adat[n].cpos;
@@ -598,12 +598,12 @@ function make_map(){
 		an2sn[n] = sn_dice+i;
 	}
 
-	// エリア塗り
+	// Fill areas
 	for( i=0; i<game.AREA_MAX; i++ ){
 		draw_areashape(sn_area+i,i,0);
 	}
 	
-	// エリアダイス
+	// Area dice
 	for( i=0; i<game.AREA_MAX; i++ ){
 		draw_areadice(sn_dice+i,prio[i].an);
 	}
@@ -615,7 +615,7 @@ function make_map(){
 	spr[sn_mes].x = view_w*0.1;
 	spr[sn_mes].y = ypos_mes;
 
-	// ボタン
+	// Buttons
 	spr[sn_btn+2].x = resize(500);
 	spr[sn_btn+2].y = ypos_mes;
 	spr[sn_btn+2].visible = true;
@@ -679,7 +679,7 @@ function draw_areashape( sn, area, paint_mode ){
 	var py=ay[d];
 	spr[sn].graphics.moveTo( cpos_x[c]+px, cpos_y[c]+py );
 	for( var i=0; i<100; i++ ){
-		// まず線を引く
+		// Draw the lines first
 		var px=ax[d+1];
 		var py=ay[d+1];
 		spr[sn].graphics.lineTo(cpos_x[c]+px,cpos_y[c]+py);
@@ -690,7 +690,7 @@ function draw_areashape( sn, area, paint_mode ){
 	}
 }
 
-// エリアダイス
+// Area dice
 function draw_areadice(sn,area){
 	var badge = spr[sn_red + (sn - sn_dice)];
 	var count = spr[sn_redn + (sn - sn_dice)];
@@ -716,7 +716,7 @@ function draw_areadice(sn,area){
 }
 
 ////////////////////////////////////////////////////
-// プレイ開始
+// Start play
 ////////////////////////////////////////////////////
 
 function start_game(){
@@ -735,7 +735,7 @@ function is_human_controlled(pn){
 	return pn === game.user && !AutoPlay.enabled;
 }
 
-// プレイヤー状態
+// Player status
 function draw_player_data(){
 	var i;
 	var pnum = 0;
@@ -775,7 +775,7 @@ function draw_player_data(){
 }
 
 ////////////////////////////////////////////////////
-// 順番が来た
+// A player's turn begins
 ////////////////////////////////////////////////////
 
 function start_player(){
@@ -802,7 +802,7 @@ function start_player(){
 }
 
 ////////////////////////////////////////////////////
-// プレイヤーの行動開始
+// Human player's actions begin
 ////////////////////////////////////////////////////
 
 function start_man(){
@@ -824,8 +824,8 @@ function start_man(){
 	spr[sn_mes].x = view_w*0.05;
 	spr[sn_mes].y = ypos_mes;
 	
-	// ボタン
-	activebutton = -1;	// ボタンをクリックしてないのにendturnになるバグ対応
+	// Buttons
+	activebutton = -1;	// fixes a bug where the turn ended without the button being clicked
 	spr[sn_btn+4].x = view_w-100*nume/deno;
 	spr[sn_btn+4].y = ypos_mes;
 	spr[sn_btn+4].visible = true;
@@ -881,7 +881,7 @@ function show_diplomacy_button(){
 	}
 }
 
-// クリックしたエリアの取得
+// Get the clicked area
 function clicked_area(){
 	var i,sn;
 	var ret = -1;
@@ -901,7 +901,7 @@ function clicked_area(){
 	return ret;
 }
 
-// 一回目
+// First click
 function first_click(){
 	var p = game.jun[game.ban];
 	var an = clicked_area();
@@ -920,13 +920,13 @@ function first_click(){
 	click_func = second_click;
 }
 
-// 二回目
+// Second click
 function second_click(){
 	var p = game.jun[game.ban];
 	var an = clicked_area();
 	if( an<0 ) return;
 
-	// 同じエリアで選択解除
+	// Clicking the same area deselects it
 	if( an==game.area_from ){
 		start_man();
 		return;
@@ -958,7 +958,7 @@ function second_click(){
 	start_battle();
 }
 
-// 行動終了
+// End of the player's actions
 function end_turn(){
 
 	spr[sn_btn+4].visible = false;
@@ -1311,7 +1311,7 @@ function finish_redeploy(){
 }
 
 ////////////////////////////////////////////////////
-// COM思考
+// Computer AI
 ////////////////////////////////////////////////////
 
 function start_com(){
@@ -1355,13 +1355,13 @@ function com_to(){
 
 
 ////////////////////////////////////////////////////
-// 戦闘
+// Battle
 ////////////////////////////////////////////////////
 
 function start_battle(){
 	var i,j;
 
-	spr[sn_btn+4].visible = false;	// END TURNボタン消す
+	spr[sn_btn+4].visible = false;	// hide the END TURN button
 	
         /*  20220911  by parke
         //  don't hide bottom banner during combat.
@@ -1371,7 +1371,7 @@ function start_battle(){
 	}
 	*/
 
-	//  戦闘シーンの変数
+	//  Battle scene variables
 	//  battle scene variables
 	var an = [game.area_from,game.area_to];
 	for( i=0; i<2; i++ ){
@@ -1577,7 +1577,7 @@ function after_battle(){
 }
 
 ////////////////////////////////////////////////////
-//  ダイス補充の開始
+//  Start dice resupply
 //  start dice replenishment
 ////////////////////////////////////////////////////
 
@@ -1642,7 +1642,7 @@ function supply_dice(){
 
 
 ////////////////////////////////////////////////////
-//  次のプレイヤーへ
+//  On to the next player
 //  to the next player
 ////////////////////////////////////////////////////
 
@@ -1987,7 +1987,7 @@ function gameover(){
 		o.y+=0.5;
 		if( o.y>-70 ) o.y=-70;
 		if( waitcount>=160 ){
-			// ボタン
+			// Buttons
 			spr[sn_btn+5].x = view_w/2 - resize(100);
 			spr[sn_btn+5].y = view_h/2 + resize(70);
 			spr[sn_btn+5].visible = true;
@@ -2043,7 +2043,7 @@ function win(){
 }
 
 ////////////////////////////////////////////////////
-//  履歴
+//  History
 //  history
 ////////////////////////////////////////////////////
 
@@ -2067,7 +2067,7 @@ function start_history(){
 		draw_areadice(sn_dice+i,prio[i].an);
 	}
 	
-	//  ボタン
+	//  Buttons
 	//  button
 	spr[sn_btn+5].x = view_w/2 - resize(100);
 	spr[sn_btn+5].y = view_h*0.88;
@@ -2093,12 +2093,12 @@ function play_history(){
 	var an;
 	if( stat==0 ){
 		if( replay_c >= game.his_c ){
-			timer_func = null;	// 終了
+			timer_func = null;	// done
 		}else{
 			stat = ( game.his[replay_c].to<=0 ) ? 1 : 2;
 		}
 	}else if( stat==1 ){
-		// 補給
+		// Supply
 		an = game.his[replay_c].from;
 		if( game.his[replay_c].to < 0 ) game.adat[an].red++;	// red die placed (dice unchanged)
 		else if( game.adat[an].dice < 8 ) {
@@ -2108,19 +2108,19 @@ function play_history(){
 		stage.update();
 		replay_c++;
 		if( replay_c >= game.his_c ){
-			timer_func = null;	// 終了
+			timer_func = null;	// done
 		}else{
 			stat = ( game.his[replay_c].to<=0 ) ? 1 : 2;
 		}
 	}else if( stat==2 ){
-		// 攻撃元
+		// attacking area
 		an = game.his[replay_c].from;
 		draw_areashape(sn_from,an,1);
 		stage.update();
 		waitcount=0;
 		stat++;
 	}else if( stat==3 ){
-		// 攻撃先
+		// target area
 		if( waitcount>2 ){
 			an = game.his[replay_c].to;
 			draw_areashape(sn_to,an,1);
@@ -2129,7 +2129,7 @@ function play_history(){
 			stat++;
 		}
 	}else if( stat==4 ){
-		// 攻撃後
+		// After the attack
 		if( waitcount>10 ){
 			var an0 = game.his[replay_c].from;
 			var an1 = game.his[replay_c].to;
@@ -2702,7 +2702,7 @@ function show_alliance_result(targetPlayer, accepted, duration){
 }
 
 ////////////////////////////////////////////////////
-//  リンク
+//  Links
 //  link
 ////////////////////////////////////////////////////
 
