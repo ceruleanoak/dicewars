@@ -39,13 +39,30 @@ Stall causes (stall episodes in which the condition held; one episode can have s
 
 ## Findings
 
-1. **Auto-battler did not stall once in 2,100 AI games.** Sudden death never triggered, so its effect on resolution could not be measured in normal play (it was exercised by forcing a stall; see Verification).
+1. **Auto-battler did not stall once in 2,100 AI games** (no-capture stalls; see the seesaw addendum for games that never end without stalling). Sudden death never triggered, so its effect on resolution could not be measured in normal play (it was exercised by forcing a stall; see Verification).
 2. **Auto-battler games are 3–4× shorter** than classic (p50 4–10 rounds vs 8–40). Supply arrives before the attacks and goes onto the borders (smart placement), so each turn's attack is stronger than in classic, where supply lands randomly after the attacks.
 3. **Classic stalls are rare (6 episodes / 2,100 games) and are all "every border at 8v8 + turtle blocked".** 3 classic games hit the 300-round cap. This is existing behaviour; classic rules were not changed.
 4. **First-player advantage.**
    - Classic 2P: the first player wins about 80% of games. This is the same on `main` (80.3% in the baseline below), so it is not a regression.
    - Auto-battler 2P: the first player wins 62.7%, still above a fair 50%.
    - For P ≥ 4 the first player in auto-battler wins at or below the fair rate. 6P is an outlier at 6.0% vs 16.7%, which is 18 vs about 50 expected wins out of 300. The pre-game remainder dice go to the later seats, which may be over-correcting at 6P. Worth a look as a balance item, separate from the stalemate rule.
+
+## Addendum: the "seesaw" endgame (found in review)
+
+Running 3,000 games per player count shows a failure the 300-game run missed. A few auto-battler games **never end and are never flagged as a stall**:
+
+| P | games | unresolved (hit 300-round cap) |
+|---|---|---|
+| 2 | 3000 | 2 |
+| 3 | 3000 | 6 |
+| 4 | 3000 | 3 |
+
+What happens: two players are left, each holding 12–18 areas, with nearly every area at 8 dice and stock at or near 64. They trade captures every round. Each capture resets `last_capture_round`, so the no-capture stall detector never fires and sudden death never turns on. In a real game (AutoPlay off) there is no round cap, so the player watches an auto-battle that never ends. Classic shows the same kind of game at a similar rate (3 / 2,100), but there the player can still steer the attacks.
+
+The stalemate rule therefore has to cover **no progress**, not only **no captures**. Options:
+- detect rounds with no elimination and little change in area counts;
+- a round limit with a tiebreak (most areas or most dice wins);
+- a sudden-death trigger at a fixed round.
 
 ## Classic regression baseline
 

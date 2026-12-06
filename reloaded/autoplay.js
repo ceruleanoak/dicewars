@@ -21,10 +21,10 @@ var AutoPlay = (function(){
 	var ap = {
 		enabled: params.get("autoplay") === "1",
 		mode: params.get("mode") === "autobattler" ? "autobattler" : "classic",
-		games: Math.max(1, parseInt(params.get("games") || "1", 10)),
-		players: parseInt(params.get("players") || "0", 10),
-		speed: Math.max(1, parseInt(params.get("speed") || "1", 10)),
-		max_rounds: Math.max(1, parseInt(params.get("maxrounds") || "300", 10)),
+		games: Math.max(1, parseInt(params.get("games"), 10) || 1),
+		players: parseInt(params.get("players"), 10) || 0,
+		speed: Math.max(1, parseInt(params.get("speed"), 10) || 1),
+		max_rounds: Math.max(1, parseInt(params.get("maxrounds"), 10) || 300),
 		played: 0
 	};
 

@@ -1270,7 +1270,7 @@ function start_com(){
 	var ret = game.com_thinking();
 	if( ret==0 ){
 		// Auto-battler: dice arrive at the start of the turn, so the turn simply ends here
-		if( game.mode === "autobattler" ) next_player();
+		if( game.mode === "autobattler" ) start_turn_end_pause();
 		else start_supply();
 		return;
 	}
@@ -1617,6 +1617,22 @@ function next_player(){
 //  Auto-battler mode
 //  Players only place dice (and use diplomacy); attacks run automatically.
 ////////////////////////////////////////////////////
+
+// End an auto-battler turn after a short pause. Calling next_player() directly lets
+// turns with nothing to place and nothing to attack chain through whole rounds in a
+// single tick with no redraw.
+function start_turn_end_pause(){
+	stage.update();
+	waitcount = 5;
+	timer_func = turn_end_pause;
+	click_func = null;
+}
+
+function turn_end_pause(){
+	waitcount--;
+	if( waitcount>0 ) return;
+	next_player();
+}
 
 var pregame_plans = {};	// {player: [area, ...]} AI placements planned against the 2-dice board
 
@@ -2418,8 +2434,10 @@ function click_diplomacy(){
 		var pt = playerBox.globalToLocal(mx, my);
 		if( Math.abs(pt.x) < boxSize/2 && Math.abs(pt.y) < boxSize/2 ) {
 			// Check if target has alliance (can't ally with them)
+			// One proposal per round: further clicks after a rejection are ignored
 			var targetHasAlliance = game.get_alliance_info(p) !== null;
-			if (!targetHasAlliance) {
+			var usedThisRound = game.diplomacy_used_round[game.jun[game.ban]] === game.current_round;
+			if (!targetHasAlliance && !usedThisRound) {
 				propose_alliance_to_player(p);
 			}
 			return;
