@@ -122,6 +122,20 @@ var Game = function(){
 	this.significant_damage_current_round = {};  // {"from_to": boolean} - significant damage this round
 	this.significant_damage_previous_round = {};  // {"from_to": boolean} - significant damage last round
 
+	// Game mode. game.js stays free of DOM/GameConfig so it can run headless (scripts/sim.js).
+	this.mode = "classic";          // "classic" | "autobattler"
+	this.alliances_enabled = true;  // set from GameConfig.allowAlliances by main.js
+	this.turn_phase = "placement";  // autobattler only: "placement" | "battle"
+	this.pregame = false;           // autobattler only: initial dice placement in progress
+
+	// Stalemate tracking
+	this.STALL_N = 10;              // rounds without a capture that count as a stall
+	this.last_capture_round = 0;
+	this.sudden_death = false;      // autobattler: ties go to the attacker once a stall is detected
+	this.sudden_death_round = -1;
+	this.stall_episodes = 0;
+	this.stall_log = [];            // [{round, causes}] one entry per detected stall
+
 	// ゲーム開始（マップ作成しておくこと、pmax,userなど設定しておくこと）
 	this.start_game = function(){
 		var i;
@@ -141,6 +155,20 @@ var Game = function(){
 			this.his_arm[i] = this.adat[i].arm;
 			this.his_dice[i] = this.adat[i].dice;
 		}
+
+		// Auto-battler: every player gets an equal share of the dice left after the 2-per-area base
+		if( this.mode === "autobattler" ) this.assign_pregame_pool();
+
+		// Reset per-game state (alliances previously leaked between games: BUG-08)
+		this.alliances = {};
+		this.turn_phase = "placement";
+		this.pregame = false;
+		this.last_capture_round = 0;
+		this.sudden_death = false;
+		this.sudden_death_round = -1;
+		this.stall_episodes = 0;
+		this.stall_log = [];
+		this.count_players();
 
 		// Initialize alliance tracking
 		this.current_round = 0;
@@ -476,18 +504,7 @@ var Game = function(){
 	this.com_thinking = function(){
 		var i,j,k;
 		// エリア数、ダイス総数チェック
-		for( i=0; i<8; i++ ){
-			this.player[i].area_c = 0;
-			this.player[i].dice_c = 0;
-		}
-		var sum = 0;
-		for( i=1; i<this.AREA_MAX; i++ ){
-			if( this.adat[i].size == 0 ) continue;
-			var arm = this.adat[i].arm;
-			this.player[arm].area_c++;
-			this.player[arm].dice_c += this.adat[i].dice;
-			sum += this.adat[i].dice;
-		}
+		var sum = this.count_players();
 		// ダイス順位
 		for( i=0; i<8; i++ ) this.player[i].dice_jun = i;
 		for( i=0; i<8-1; i++ ){
@@ -510,6 +527,7 @@ var Game = function(){
 		var my_dice_percentage = this.player[pn].dice_c / (sum || 1);
 		var my_territory_count = this.player[pn].area_c;
 		var is_losing = my_dice_percentage < 0.15 && my_territory_count < 8;  // Less than 15% dice and few territories
+		if( this.sudden_death ) is_losing = false;  // turtling (+3 needed) can never fire at 8v8, which is what stalls
 
 		// 攻撃元、攻撃先のリストを作り、ランダムで決める
 		var list_from = new Array(this.AREA_MAX*this.AREA_MAX);
@@ -545,6 +563,7 @@ var Game = function(){
 					if( this.player[pn].dice_jun == 0 ) f=1;		// 自分がトップの時は仕掛ける
 					if( this.player[en].dice_jun == 0 ) f=1;		// 相手がトップの時は仕掛ける
 					if( Math.random()*10>1 ) f=1;
+					if( this.sudden_death ) f=1;	// ties win for the attacker in sudden death
 					if( f==0 ) continue;
 				}
 
@@ -640,6 +659,269 @@ var Game = function(){
 		this.his[this.his_c].to = to;
 		this.his[this.his_c].res = res;
 		this.his_c++;
+	}
+
+	/////////////////////////////////////////////////////////////////////
+	// Shared turn rules (used by main.js and the headless scripts/sim.js)
+
+	// Recompute area_c / dice_c for every player. Returns the total dice on the board.
+	this.count_players = function(){
+		var i, sum = 0;
+		for( i=0; i<8; i++ ){
+			this.player[i].area_c = 0;
+			this.player[i].dice_c = 0;
+		}
+		for( i=1; i<this.AREA_MAX; i++ ){
+			if( this.adat[i].size == 0 ) continue;
+			var arm = this.adat[i].arm;
+			this.player[arm].area_c++;
+			this.player[arm].dice_c += this.adat[i].dice;
+			sum += this.adat[i].dice;
+		}
+		return sum;
+	}
+
+	// Sum of n six-sided dice
+	this.roll_sum = function( n ){
+		var s = 0;
+		for( var i=0; i<n; i++ ) s += 1 + Math.floor(Math.random()*6);
+		return s;
+	}
+
+	this.attacker_wins = function( attack_sum, defend_sum ){
+		return this.sudden_death ? attack_sum >= defend_sum : attack_sum > defend_sum;
+	}
+
+	// Resolve a battle on the board: transfer on capture, record alliance data and history.
+	this.apply_battle = function( from, to, won ){
+		var arm0 = this.adat[from].arm;
+		var arm1 = this.adat[to].arm;
+		var defender_dice_before = this.adat[to].dice;
+		if( won ){
+			this.adat[to].dice = Math.min(this.adat[from].dice-1, 8);
+			this.adat[from].dice = 1;
+			this.adat[to].arm = arm0;
+			this.set_area_tc(arm0);
+			this.set_area_tc(arm1);
+			this.last_capture_round = this.current_round;
+		}else{
+			this.adat[from].dice = 1;
+		}
+		if( this.alliances_enabled ){
+			this.record_attack(arm0, arm1, won ? defender_dice_before : 0);
+		}
+		this.set_his(from, to, won ? 1 : 0);
+	}
+
+	// Add this turn's supply (largest connected group) to the player's stock
+	this.add_supply = function( pn ){
+		this.set_area_tc(pn);
+		this.player[pn].stock += this.player[pn].area_tc;
+		if( this.player[pn].stock > this.STOCK_MAX ) this.player[pn].stock = this.STOCK_MAX;
+	}
+
+	// Owned areas that can still take a die
+	this.placeable_areas = function( pn ){
+		var list = [];
+		for( var i=1; i<this.AREA_MAX; i++ ){
+			if( this.adat[i].size == 0 ) continue;
+			if( this.adat[i].arm != pn ) continue;
+			if( this.adat[i].dice >= 8 ) continue;
+			list.push(i);
+		}
+		return list;
+	}
+
+	this.can_place = function( pn ){
+		return this.player[pn].stock > 0 && this.placeable_areas(pn).length > 0;
+	}
+
+	// Put one die from stock on an area and write it to history. No checks: callers validate.
+	this.place_die = function( an ){
+		var pn = this.adat[an].arm;
+		this.player[pn].stock--;
+		this.adat[an].dice++;
+		this.set_his(an, 0, 0);
+	}
+
+	// Classic supply: one die on a random owned area. Returns the area, or -1 when done.
+	this.supply_one_random = function( pn ){
+		if( !this.can_place(pn) ) return -1;
+		var list = this.placeable_areas(pn);
+		var an = list[Math.floor(Math.random()*list.length)];
+		this.place_die(an);
+		return an;
+	}
+
+	// Smart placement: pick the best area for one die (does not change the board).
+	// Order: border areas in the largest connected group first, then the most threatened
+	// (biggest enemy neighbour minus own dice), then ones where +1 die opens an attack.
+	this.choose_smart_area = function( pn ){
+		var list = this.placeable_areas(pn);
+		if( list.length == 0 ) return -1;
+
+		// Group labels: set_area_tc leaves chk[area] = group id, tc[group id] = size
+		this.set_area_tc(pn);
+		var main_group = -1, best_size = -1;
+		for( var g=0; g<this.AREA_MAX; g++ ){
+			if( this.tc[g] > best_size ){ best_size = this.tc[g]; main_group = g; }
+		}
+
+		var best = -1, best_score = -1;
+		var any_border = false;
+		for( var k=0; k<list.length; k++ ){
+			var an = list[k];
+			var own = this.adat[an].dice;
+			var max_enemy = -1, min_enemy = 99;
+			for( var j=1; j<this.AREA_MAX; j++ ){
+				if( this.adat[j].size == 0 ) continue;
+				if( this.adat[an].join[j] == 0 ) continue;
+				var owner = this.adat[j].arm;
+				if( owner == pn ) continue;
+				if( this.are_allied(pn, owner) ) continue;
+				if( this.adat[j].dice > max_enemy ) max_enemy = this.adat[j].dice;
+				if( this.adat[j].dice < min_enemy ) min_enemy = this.adat[j].dice;
+			}
+			if( max_enemy < 0 ) continue;	// interior or only allies next door
+			any_border = true;
+
+			var score = Math.random();	// random tie-break
+			if( this.chk[an] == main_group ) score += 1000;
+			var threat = max_enemy - own;
+			if( threat >= 0 ) score += 100 + threat*10;
+			if( own <= min_enemy && own+1 > min_enemy ) score += 50;
+			if( score > best_score ){ best_score = score; best = an; }
+		}
+		if( !any_border ) best = list[Math.floor(Math.random()*list.length)];
+		return best;
+	}
+
+	// Smart placement of one die. Returns the area, or -1 when done.
+	this.place_one_smart = function( pn ){
+		if( this.player[pn].stock <= 0 ) return -1;
+		var an = this.choose_smart_area(pn);
+		if( an < 0 ) return -1;
+		this.place_die(an);
+		return an;
+	}
+
+	// Plan where pn would put all its stock, leaving the board and stock untouched.
+	// Used for simultaneous pre-game placement: everyone plans against the same 2-dice board.
+	this.plan_smart_placements = function( pn ){
+		var saved = [];
+		var i;
+		for( i=0; i<this.AREA_MAX; i++ ) saved[i] = this.adat[i].dice;
+		var stock0 = this.player[pn].stock;
+		var plan = [];
+		while( this.player[pn].stock > 0 ){
+			var an = this.choose_smart_area(pn);
+			if( an < 0 ) break;
+			this.adat[an].dice++;
+			this.player[pn].stock--;
+			plan.push(an);
+		}
+		for( i=0; i<this.AREA_MAX; i++ ) this.adat[i].dice = saved[i];
+		this.player[pn].stock = stock0;
+		return plan;
+	}
+
+	// Auto-battler board: every area starts with 2 dice (call after make_map)
+	this.setup_autobattler_board = function(){
+		for( var i=1; i<this.AREA_MAX; i++ ){
+			if( this.adat[i].size > 0 ) this.adat[i].dice = 2;
+		}
+	}
+
+	// Equal share of areas*(put_dice-2) per player. The remainder goes to the players
+	// latest in turn order, to offset first-mover advantage.
+	this.assign_pregame_pool = function(){
+		var areas = 0;
+		for( var i=1; i<this.AREA_MAX; i++ ) if( this.adat[i].size > 0 ) areas++;
+		var total = areas * (this.put_dice - 2);
+		var share = Math.floor(total / this.pmax);
+		var rem = total % this.pmax;
+		for( var k=0; k<this.pmax; k++ ){
+			this.player[this.jun[k]].stock = share + ( k >= this.pmax-rem ? 1 : 0 );
+		}
+	}
+
+	this.alive_count = function(){
+		var c = 0;
+		for( var i=0; i<this.pmax; i++ ) if( this.player[i].area_tc > 0 ) c++;
+		return c;
+	}
+
+	this.sole_survivor = function(){
+		if( this.alive_count() != 1 ) return -1;
+		for( var i=0; i<this.pmax; i++ ) if( this.player[i].area_tc > 0 ) return i;
+		return -1;
+	}
+
+	// Move to the next living player. On wrap-around the round always advances
+	// (it used to advance only with alliances ON), alliances tick down, and stalls are checked.
+	// Returns {wrapped, expired, stall}.
+	this.advance_turn = function(){
+		var old_ban = this.ban;
+		for( var i=0; i<this.pmax; i++ ){
+			this.ban++;
+			if( this.ban >= this.pmax ) this.ban = 0;
+			if( this.player[this.jun[this.ban]].area_tc ) break;
+		}
+		this.turn_phase = "placement";
+		var res = {wrapped:false, expired:[], stall:false};
+		if( this.ban < old_ban ){
+			res.wrapped = true;
+			this.count_players();
+			this.increment_round();
+			if( this.alliances_enabled ) res.expired = this.update_alliances();
+			res.stall = this.check_stall();
+		}
+		return res;
+	}
+
+	// A stall is STALL_N rounds with no capture. Each one is logged with its likely causes.
+	// In auto-battler mode the first stall switches on sudden death. Returns true when a stall is detected.
+	this.check_stall = function(){
+		if( this.current_round - this.last_capture_round < this.STALL_N ) return false;
+		this.stall_episodes++;
+		this.stall_log.push({round:this.current_round, causes:this.diagnose_stall()});
+		this.last_capture_round = this.current_round;	// start a fresh window
+		if( this.mode === "autobattler" && !this.sudden_death ){
+			this.sudden_death = true;
+			this.sudden_death_round = this.current_round;
+		}
+		return true;
+	}
+
+	// Find out why nobody is attacking. Counts border pairs (attacker with 2+ dice next to a non-owned area).
+	this.diagnose_stall = function(){
+		var sum = this.count_players();
+		var top = -1;
+		for( var p=0; p<8; p++ ) if( this.player[p].dice_c > sum*2/5 ) top = p;
+		var c = {pairs:0, all_borders_8:true, top_rule_blocked:0, turtle_blocked:0,
+		         alliance_blocked:0, outgunned:0, stock_capped:0, top_player:top};
+		for( var i=1; i<this.AREA_MAX; i++ ){
+			if( this.adat[i].size == 0 ) continue;
+			var pn = this.adat[i].arm;
+			for( var j=1; j<this.AREA_MAX; j++ ){
+				if( this.adat[j].size == 0 ) continue;
+				if( this.adat[i].join[j] == 0 ) continue;
+				var en = this.adat[j].arm;
+				if( en == pn ) continue;
+				if( this.adat[i].dice < 8 || this.adat[j].dice < 8 ) c.all_borders_8 = false;
+				if( this.adat[i].dice <= 1 ) continue;
+				c.pairs++;
+				if( this.are_allied(pn, en) ){ c.alliance_blocked++; continue; }
+				if( top >= 0 && pn != top && en != top ){ c.top_rule_blocked++; continue; }
+				if( this.adat[j].dice > this.adat[i].dice ){ c.outgunned++; continue; }
+				var losing = this.player[pn].dice_c/(sum||1) < 0.15 && this.player[pn].area_c < 8;
+				if( losing && this.adat[i].dice < this.adat[j].dice + 3 ) c.turtle_blocked++;
+			}
+		}
+		for( var q=0; q<this.pmax; q++ ){
+			if( this.player[q].area_tc > 0 && this.player[q].stock >= this.STOCK_MAX ) c.stock_capped++;
+		}
+		return c;
 	}
 
 	/////////////////////////////////////////////////////////////////////

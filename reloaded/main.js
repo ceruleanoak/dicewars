@@ -320,7 +320,7 @@ function init() {
 	sn++;
 	
 	// ボタン
-	var btxt = ["START","TOP PAGE","YES","NO","END TURN","TITLE","HISTORY","SETTINGS"];
+	var btxt = ["START","TOP PAGE","YES","NO","END TURN","TITLE","HISTORY","SETTINGS","AUTO-BATTLE"];
 	bmax = btxt.length;
 	sn_btn = sn;
 	for( i=0; i<bmax; i++ ){
@@ -328,7 +328,8 @@ function init() {
 		spr[sn] = new createjs.Container();
 		bt.gotoAndStop("btn");
 		spr[sn].addChildAt(bt,0);
-		var txt = new createjs.Text(btxt[i], "32px Anton", "Black")
+		// Labels longer than 9 characters (AUTO-BATTLE) need a smaller font to fit the button
+		var txt = new createjs.Text(btxt[i], (btxt[i].length > 9 ? "26px" : "32px") + " Anton", "Black")
 		txt.textAlign = "center";
 		txt.textBaseline = "middle";
 		spr[sn].addChildAt(txt,1);
@@ -409,7 +410,9 @@ function mouseUpListner(e) {
 }
 
 function onTick() {
-	if( timer_func != null ){ timer_func(); }
+	// The auto-player can run several game ticks per frame (?speed=N)
+	var steps = AutoPlay.enabled ? AutoPlay.speed : 1;
+	for( var k=0; k<steps && timer_func != null; k++ ){ timer_func(); }
 	check_button();
 }
 
@@ -486,17 +489,23 @@ function start_title(){
 		spr[sn_pmax].getChildByName("p"+i).color = (i==game.pmax-2)?"#aa0000":"#cccccc";
 	}
 	
+	remove_sudden_death_banner();
+
 	// ボタン
 	spr[sn_btn+0].x = resize(640);
-	spr[sn_btn+0].y = resize(390);
+	spr[sn_btn+0].y = resize(300);
 	spr[sn_btn+0].visible = true;
-	btn_func[0] = make_map;
+	btn_func[0] = function(){ game.mode = "classic"; make_map(); };
+	spr[sn_btn+8].x = resize(640);
+	spr[sn_btn+8].y = resize(400);
+	spr[sn_btn+8].visible = true;
+	btn_func[8] = function(){ game.mode = "autobattler"; make_map(); };
 	spr[sn_btn+7].x = resize(640);
-	spr[sn_btn+7].y = resize(490);
+	spr[sn_btn+7].y = resize(500);
 	spr[sn_btn+7].visible = true;
 	btn_func[7] = start_settings;
 	spr[sn_btn+1].x = resize(640);
-	spr[sn_btn+1].y = resize(590);
+	spr[sn_btn+1].y = resize(600);
 	spr[sn_btn+1].visible = true;
 	btn_func[1] = toppage;
 
@@ -505,7 +514,9 @@ function start_title(){
 	timer_func = null;
 	click_func = click_pmax;
 	move_func = null;
-	releaese_func = null;	
+	releaese_func = null;
+
+	if( AutoPlay.enabled ) AutoPlay.on_title();
 }
 
 function click_pmax(){
@@ -535,6 +546,7 @@ function make_map(){
 	for( i=0; i<sn_max; i++ ) spr[i].visible = false;
 
 	game.make_map();
+	if( game.mode === "autobattler" ) game.setup_autobattler_board();
 	
 	// ダイスの表示順
 	for( i=0; i<game.AREA_MAX; i++ ){
@@ -587,6 +599,8 @@ function make_map(){
 	click_func = null;
 	move_func = null;
 	releaese_func = null;	
+
+	if( AutoPlay.enabled ) start_game();	// auto-confirm "Play this board?"
 }
 
 
@@ -658,8 +672,18 @@ function draw_areadice(sn,area){
 ////////////////////////////////////////////////////
 
 function start_game(){
+	game.alliances_enabled = GameConfig.allowAlliances;
 	game.start_game();
+	if( game.mode === "autobattler" ){
+		start_pregame();
+		return;
+	}
 	start_player();
+}
+
+// Humans are driven by the AI when the auto-player debug tool is on (?autoplay=1)
+function is_human_controlled(pn){
+	return pn === game.user && !AutoPlay.enabled;
 }
 
 // プレイヤー状態
@@ -712,10 +736,18 @@ function start_player(){
 	}
 	draw_player_data();
 	
-	if( game.jun[game.ban] == game.user ){
+	var pn = game.jun[game.ban];
+	if( game.mode === "autobattler" ){
+		if( game.turn_phase === "placement" ){
+			start_ab_turn();
+		}else{
+			start_com();	// auto-battle: attacks are chosen by the AI for every player
+		}
+		return;
+	}
+	if( is_human_controlled(pn) ){
 		start_man();
 	}else{
-//		start_man();
 		start_com();
 	}
 }
@@ -751,12 +783,26 @@ function start_man(){
 	spr[sn_btn+4].getChildAt(1).text = "END TURN";
 	btn_func[4] = end_turn;
 
-	// Diplomacy button (if alliances enabled, player has no active alliance, and hasn't used diplomacy this round)
+	show_diplomacy_button();
+	
+	spr[sn_from].visible = false;
+	spr[sn_to].visible = false;
+	stage.update();
+	
+	timer_func = null;
+	click_func = first_click;
+	move_func = null;
+	releaese_func = null;	
+}
+
+// Diplomacy button (if alliances enabled, player has no active alliance, and hasn't used diplomacy this round)
+function show_diplomacy_button(){
 	var pn = game.jun[game.ban];
 	var hasAlliance = game.get_alliance_info(pn) !== null;
 	var usedDiplomacyThisRound = game.diplomacy_used_round[pn] === game.current_round;
 
 	// Calculate if player is dominant (>40% of dice makes you the target of all AI)
+	game.count_players();	// dice_c is otherwise stale on the human turn (BUG-25)
 	var totalDice = 0;
 	for( var i=0; i<8; i++ ) {
 		totalDice += game.player[i].dice_c;
@@ -784,15 +830,6 @@ function start_man(){
 		spr[sn_btn+3].visible = false;
 		btn_func[3] = null;
 	}
-	
-	spr[sn_from].visible = false;
-	spr[sn_to].visible = false;
-	stage.update();
-	
-	timer_func = null;
-	click_func = first_click;
-	move_func = null;
-	releaese_func = null;	
 }
 
 // クリックしたエリアの取得
@@ -1232,7 +1269,9 @@ function start_com(){
 	
 	var ret = game.com_thinking();
 	if( ret==0 ){
-		start_supply();
+		// Auto-battler: dice arrive at the start of the turn, so the turn simply ends here
+		if( game.mode === "autobattler" ) next_player();
+		else start_supply();
 		return;
 	}
 	stage.update();
@@ -1450,43 +1489,26 @@ function after_battle(){
 		spr[sn_player+i].visible = true;
 	}
 	
-	var arm0 = game.adat[game.area_from].arm;
-	var arm1 = game.adat[game.area_to].arm;
-	var defender_dice_before = game.adat[game.area_to].dice;
-	var defeat = ( battle[0].sum>battle[1].sum ) ? 1 : 0;
-	if( defeat>0 ){
-		// Transfer dice to conquered territory, clamped to max 8
-		game.adat[game.area_to].dice = Math.min(game.adat[game.area_from].dice-1, 8);
-		game.adat[game.area_from].dice = 1;
-		game.adat[game.area_to].arm = arm0;
-		game.set_area_tc(arm0);
-		game.set_area_tc(arm1);
-		if (GameConfig.animations) {
-			playSound("snd_success");
-		}
-
-		// Record attack with full dice loss (territory conquered)
-		if (GameConfig.allowAlliances) {
-			game.record_attack(arm0, arm1, defender_dice_before);
-		}
-	}else{
-		game.adat[game.area_from].dice = 1;
-		if (GameConfig.animations) {
-			playSound("snd_fail");
-		}
-
-		// Record failed attack (no dice lost by defender)
-		if (GameConfig.allowAlliances) {
-			game.record_attack(arm0, arm1, 0);
-		}
+	var defeat = game.attacker_wins(battle[0].sum, battle[1].sum);
+	game.apply_battle(game.area_from, game.area_to, defeat);	// also writes history
+	if (GameConfig.animations) {
+		playSound(defeat ? "snd_success" : "snd_fail");
 	}
 	
 	draw_areashape(sn_area+game.area_to,game.area_to,0);
 	draw_areadice(an2sn[game.area_from],game.area_from);
 	draw_areadice(an2sn[game.area_to],game.area_to);
-	
-	// 履歴
-	game.set_his(game.area_from,game.area_to,defeat);
+
+	if( AutoPlay.enabled ){
+		// Play on after the user is eliminated, until one player is left
+		if( game.alive_count()==1 ){
+			draw_player_data();
+			AutoPlay.finish_game(game.sole_survivor());
+		}else{
+			start_player();
+		}
+		return;
+	}
 
 	if( game.player[game.user].area_tc==0 ){
 		draw_player_data();
@@ -1511,27 +1533,36 @@ function after_battle(){
 ////////////////////////////////////////////////////
 
 function start_supply(){
+	var pn = game.jun[game.ban];
+	game.add_supply(pn);
+	start_dice_drop(
+		function(){ return game.supply_one_random(pn); },
+		next_player
+	);
+}
+
+// Show a player's stock dice in the message row
+function draw_stock_row(pn){
+	spr[sn_supply].visible = true;
+	for( var i=0; i<game.STOCK_MAX; i++ ){
+		var o = spr[sn_supply].getChildAt(i);
+		o.visible = i<game.player[pn].stock;
+		o.gotoAndStop("d"+pn+"3");
+	}
+}
+
+// Animated placement of the current player's stock, one die per tick.
+// place_fn() puts one die and returns its area (or -1 when done); done_fn runs afterwards.
+var drop_place_fn = null;
+var drop_done_fn = null;
+function start_dice_drop(place_fn, done_fn){
 	spr[sn_from].visible = false;
 	spr[sn_to].visible = false;
 	spr[sn_btn+4].visible = false;
 
-	var pn = game.jun[game.ban];
-//	game.player[pn].stock = 64;
-	game.set_area_tc(pn);
-	game.player[pn].stock += game.player[pn].area_tc;
-	if( game.player[pn].stock > game.STOCK_MAX ){
-		game.player[pn].stock = game.STOCK_MAX;
-	}
-	
-	spr[sn_supply].visible = true;
-	for( var i=0; i<game.STOCK_MAX; i++ ){
-		if( i<game.player[pn].stock ){
-			spr[sn_supply].getChildAt(i).visible = true;
-			spr[sn_supply].getChildAt(i).gotoAndStop("d"+pn+"3");
-		}else{
-			spr[sn_supply].getChildAt(i).visible = false;
-		}
-	}
+	drop_place_fn = place_fn;
+	drop_done_fn = done_fn;
+	draw_stock_row(game.jun[game.ban]);
 	stage.update();
 	
 	waitcount = 10;
@@ -1549,38 +1580,15 @@ function supply_waiting(){
 
 function supply_dice(){
 	var pn = game.jun[game.ban];
-	var list = new Array();
-	c = 0;
-	for( var i=0; i<game.AREA_MAX; i++ ){
-		if( game.adat[i].size == 0 ) continue;
-		if( game.adat[i].arm != pn ) continue;
-		if( game.adat[i].dice >= 8 ) continue;
-		list[c] = i;
-		c++;
-	}
-	if( c==0 || game.player[pn].stock<=0 ){
-		next_player();
+	var an = drop_place_fn();
+	if( an<0 ){
+		spr[sn_supply].visible = false;
+		drop_done_fn();
 		return;
 	}
-	
-	game.player[pn].stock--;
-	var an = list[Math.floor(Math.random()*c)];
-	game.adat[an].dice++;
 	draw_areadice(an2sn[an],an);
-	
-	for( i=0; i<game.STOCK_MAX; i++ ){
-		if( i<game.player[pn].stock ){
-			spr[sn_supply].getChildAt(i).visible = true;
-		}else{
-			spr[sn_supply].getChildAt(i).visible = false;
-		}
-	}
-	// 履歴
-	game.set_his(an,0,0);
-
+	draw_stock_row(pn);
 	stage.update();
-	
-	return;
 }
 
 
@@ -1590,30 +1598,176 @@ function supply_dice(){
 ////////////////////////////////////////////////////
 
 function next_player(){
-	var old_ban = game.ban;
+	var res = game.advance_turn();
 
-	for( var i=0; i<game.pmax; i++ ){
-		game.ban++;
-		if( game.ban >= game.pmax ) game.ban = 0;
-		var pn = game.jun[game.ban];
-		if( game.player[pn].area_tc ) break;
+	if( res.expired.length > 0 ) console.log("Alliances expired:", res.expired);
+	if( res.stall ){
+		var last = game.stall_log[game.stall_log.length-1];
+		console.log("Stall detected at round " + last.round, last.causes);
+		if( game.sudden_death ) show_sudden_death_banner();
 	}
+	if( AutoPlay.enabled && AutoPlay.check_round_cap() ) return;
 
-	// Increment round when we've cycled back to the first player (ban wrapped to 0)
-	if (GameConfig.allowAlliances && game.ban < old_ban) {
-		game.increment_round();
-
-		// Update alliances (decrement turn counters) - only when round increments
-		var expired = game.update_alliances();
-		if( expired.length > 0 && game.jun[game.ban] == game.user ) {
-			// Could show notification of expired alliances
-			console.log("Alliances expired:", expired);
-		}
-	}
-
-	if( game.jun[game.ban] == game.user ) playSound("snd_myturn");
+	if( is_human_controlled(game.jun[game.ban]) ) playSound("snd_myturn");
 
 	start_player();
+}
+
+////////////////////////////////////////////////////
+//  Auto-battler mode
+//  Players only place dice (and use diplomacy); attacks run automatically.
+////////////////////////////////////////////////////
+
+var pregame_plans = {};	// {player: [area, ...]} AI placements planned against the 2-dice board
+
+// Pre-game: everyone places their share at once. AI plans are made now, against the
+// untouched board, and applied when the human presses FIGHT.
+function start_pregame(){
+	game.pregame = true;
+	pregame_plans = {};
+	for( var i=0; i<game.pmax; i++ ){
+		var pn = game.jun[i];
+		if( is_human_controlled(pn) ) continue;
+		pregame_plans[pn] = game.plan_smart_placements(pn);
+	}
+	for( var k=sn_info; k<sn_max; k++ ) spr[k].visible = false;
+	draw_player_data();
+	spr[sn_ban].visible = false;	// nobody's turn yet
+	if( is_human_controlled(game.user) && game.can_place(game.user) ){
+		start_placement();
+	}else{
+		finish_pregame();
+	}
+}
+
+function finish_pregame(){
+	for( var pn in pregame_plans ){
+		var plan = pregame_plans[pn];
+		for( var j=0; j<plan.length; j++ ){
+			game.place_die(plan[j]);
+			draw_areadice(an2sn[plan[j]], plan[j]);
+		}
+	}
+	pregame_plans = {};
+	game.pregame = false;
+	game.turn_phase = "placement";
+	stage.update();
+	start_player();
+}
+
+// Start of a turn: collect supply (from round 1 on; pre-game placement is round 0's supply),
+// then place it. The human places by hand; AIs (and the auto-player) place with the heuristic.
+function start_ab_turn(){
+	var pn = game.jun[game.ban];
+	if( game.current_round > 0 ) game.add_supply(pn);
+	draw_player_data();
+
+	if( !game.can_place(pn) ){
+		begin_battle_phase();
+	}else if( is_human_controlled(pn) ){
+		start_placement();
+	}else{
+		start_dice_drop(
+			function(){ return game.place_one_smart(pn); },
+			begin_battle_phase
+		);
+	}
+}
+
+function begin_battle_phase(){
+	game.turn_phase = "battle";
+	start_player();
+}
+
+// Human placement screen. Also the screen diplomacy returns to.
+function start_placement(){
+	var pn = game.user;
+	var left = game.player[pn].stock;
+	var done = !game.can_place(pn);
+
+	spr[sn_from].visible = false;
+	spr[sn_to].visible = false;
+	spr[sn_mes].visible = true;
+	spr[sn_mes].text = done ? "All dice placed. Press FIGHT." :
+		( game.pregame ? "Place your " : "Place your new dice: " ) + left + " left. Click your areas.";
+	spr[sn_mes].color = GameConfig.darkMode ? "#ffffff" : "#000000";
+	spr[sn_mes].font = Math.floor(20*nume/deno)+"px Roboto";
+	spr[sn_mes].textAlign = "left";
+	spr[sn_mes].x = view_w*0.05;
+	spr[sn_mes].y = ypos_mes;
+
+	// FIGHT is greyed out until the stock is used up (or every area is full)
+	activebutton = -1;
+	spr[sn_btn+4].x = view_w-100*nume/deno;
+	spr[sn_btn+4].y = ypos_mes;
+	spr[sn_btn+4].visible = true;
+	spr[sn_btn+4].getChildAt(1).text = "FIGHT";
+	spr[sn_btn+4].alpha = done ? 1.0 : 0.4;
+	btn_func[4] = done ? finish_placement : null;
+
+	if( game.pregame ){
+		// Diplomacy opens with the first real turn
+		spr[sn_btn+3].visible = false;
+		btn_func[3] = null;
+	}else{
+		show_diplomacy_button();
+	}
+
+	draw_player_data();
+	if( game.pregame ) spr[sn_ban].visible = false;
+	stage.update();
+
+	timer_func = null;
+	click_func = placement_click;
+	move_func = null;
+	releaese_func = null;
+}
+
+// One click = one die on one of your own areas
+function placement_click(){
+	var pn = game.user;
+	var an = clicked_area();
+	if( an<0 ) return;
+	if( game.adat[an].arm != pn ) return;
+	if( game.adat[an].dice >= 8 ) return;
+	if( game.player[pn].stock <= 0 ) return;
+
+	game.place_die(an);
+	draw_areadice(an2sn[an],an);
+	playSound("snd_click");
+	start_placement();	// refresh the counter and the FIGHT button
+}
+
+function finish_placement(){
+	spr[sn_btn+4].visible = false;
+	spr[sn_btn+4].alpha = 1.0;
+	spr[sn_btn+3].visible = false;
+	btn_func[3] = null;
+	btn_func[4] = null;
+	spr[sn_mes].visible = false;
+	click_func = null;
+	if( game.pregame ){
+		finish_pregame();
+	}else{
+		begin_battle_phase();
+	}
+}
+
+function show_sudden_death_banner(){
+	remove_sudden_death_banner();
+	var txt = new createjs.Text("STALEMATE \u2014 SUDDEN DEATH: ties go to the attacker",
+		Math.floor(22*nume/deno)+"px Anton", "#ff4444");
+	txt.name = "sudden_death_banner";
+	txt.textAlign = "center";
+	txt.textBaseline = "top";
+	txt.x = view_w/2;
+	txt.y = resize(6);
+	stage.addChild(txt);
+	stage.update();
+}
+
+function remove_sudden_death_banner(){
+	stage.removeChild(stage.getChildByName("sudden_death_banner"));
 }
 
 ////////////////////////////////////////////////////
@@ -2095,6 +2249,10 @@ function start_diplomacy(){
 		return;
 	}
 
+	// Buttons underneath must not respond while the overlay is up (BUG-04)
+	spr[sn_btn+3].visible = false;
+	spr[sn_btn+4].visible = false;
+
 	// Show diplomacy overlay
 	stage.removeChild(stage.getChildByName("diplomacy_ui"));
 
@@ -2241,10 +2399,7 @@ function click_diplomacy(){
 	if( closeBtn ) {
 		var pt = closeBtn.globalToLocal(mx, my);
 		if( Math.abs(pt.x) < resize(80) && Math.abs(pt.y) < resize(25) ) {
-			stage.removeChild(diplomacy);
-			stage.removeChild(stage.getChildByName("alliance_result"));
-			stage.update();
-			click_func = first_click;
+			close_diplomacy();
 			return;
 		}
 	}
@@ -2297,14 +2452,31 @@ function propose_alliance_to_player(targetPlayer){
 	// Show result
 	show_alliance_result(targetPlayer, accepted, duration);
 
-	// Auto-close diplomacy after 2 seconds
-	setTimeout(function() {
-		stage.removeChild(stage.getChildByName("alliance_result"));
-		stage.removeChild(stage.getChildByName("diplomacy_ui"));
+	// Auto-close diplomacy after 2 seconds. The timer is cancelled if the overlay is closed
+	// first, so it can no longer fire mid-battle (BUG-02).
+	if( diplomacy_timer !== null ) clearTimeout(diplomacy_timer);
+	diplomacy_timer = setTimeout(close_diplomacy, 2000);
+}
 
-		// Refresh the main UI to update button visibility (diplomacy button should now be hidden)
+var diplomacy_timer = null;
+
+// Remove the diplomacy overlay and return to whichever human phase opened it
+function close_diplomacy(){
+	if( diplomacy_timer !== null ){
+		clearTimeout(diplomacy_timer);
+		diplomacy_timer = null;
+	}
+	stage.removeChild(stage.getChildByName("alliance_result"));
+	stage.removeChild(stage.getChildByName("diplomacy_ui"));
+	resume_human_phase();
+}
+
+function resume_human_phase(){
+	if( game.mode === "autobattler" ){
+		start_placement();
+	}else{
 		start_man();
-	}, 2000);
+	}
 }
 
 function show_alliance_result(targetPlayer, accepted, duration){
