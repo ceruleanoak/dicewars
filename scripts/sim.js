@@ -57,12 +57,13 @@ function playGame(mode, pmax, maxRounds) {
 	if (mode === "autobattler") g.setup_autobattler_board();
 	g.start_game();
 
-	// start_pregame(): every seat plans against the same board, then all plans apply
+	// start_pregame(): each seat places its share in turn order, against the board so far
 	if (mode === "autobattler") {
 		g.pregame = true;
-		const plans = [];
-		for (let k = 0; k < pmax; k++) plans.push(g.plan_smart_placements(g.jun[k]));
-		for (const plan of plans) for (const an of plan) g.place_die(an);
+		for (let k = 0; k < pmax; k++) {
+			const pn = g.jun[k];
+			placeAll(g, () => g.place_one_smart(pn));
+		}
 		g.pregame = false;
 	}
 

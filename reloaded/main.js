@@ -1683,37 +1683,41 @@ function turn_end_pause(){
 	next_player();
 }
 
-var pregame_plans = {};	// {player: [area, ...]} AI placements planned against the 2-dice board
-
-// Pre-game: everyone places their share at once. AI plans are made now, against the
-// untouched board, and applied when the human presses FIGHT.
+// Pre-game: each seat places its share in turn order, against the board as the earlier
+// seats left it. game.ban walks the seats so the turn marker and stock row follow along.
 function start_pregame(){
 	game.pregame = true;
-	pregame_plans = {};
-	for( var i=0; i<game.pmax; i++ ){
-		var pn = game.jun[i];
-		if( is_human_controlled(pn) ) continue;
-		pregame_plans[pn] = game.plan_smart_placements(pn);
-	}
+	game.ban = 0;
 	for( var k=sn_info; k<sn_max; k++ ) spr[k].visible = false;
+	start_pregame_seat();
+}
+
+function start_pregame_seat(){
+	if( game.ban >= game.pmax ){
+		finish_pregame();
+		return;
+	}
+	var pn = game.jun[game.ban];
 	draw_player_data();
-	spr[sn_ban].visible = false;	// nobody's turn yet
-	if( is_human_controlled(game.user) && game.can_place(game.user) ){
+	if( !game.can_place(pn) ){
+		next_pregame_seat();
+	}else if( is_human_controlled(pn) ){
 		start_placement();
 	}else{
-		finish_pregame();
+		start_dice_drop(
+			function(){ return game.place_one_smart(pn); },
+			next_pregame_seat
+		);
 	}
 }
 
+function next_pregame_seat(){
+	game.ban++;
+	start_pregame_seat();
+}
+
 function finish_pregame(){
-	for( var pn in pregame_plans ){
-		var plan = pregame_plans[pn];
-		for( var j=0; j<plan.length; j++ ){
-			game.place_die(plan[j]);
-			draw_areadice(an2sn[plan[j]], plan[j]);
-		}
-	}
-	pregame_plans = {};
+	game.ban = 0;
 	game.pregame = false;
 	game.turn_phase = "placement";
 	stage.update();
@@ -1782,7 +1786,6 @@ function start_placement(){
 	btn_func[3] = null;
 
 	draw_player_data();
-	if( game.pregame ) spr[sn_ban].visible = false;
 	stage.update();
 
 	timer_func = null;
@@ -1834,7 +1837,7 @@ function finish_placement(){
 	spr[sn_mes].visible = false;
 	click_func = null;
 	if( game.pregame ){
-		finish_pregame();
+		next_pregame_seat();
 	}else{
 		begin_battle_phase();
 	}

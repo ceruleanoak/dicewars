@@ -1119,26 +1119,6 @@ var Game = function(){
 		return an;
 	}
 
-	// Plan where pn would put all its stock, leaving the board and stock untouched.
-	// Used for simultaneous pre-game placement: everyone plans against the same 2-dice board.
-	this.plan_smart_placements = function( pn ){
-		var saved = [];
-		var i;
-		for( i=0; i<this.AREA_MAX; i++ ) saved[i] = this.adat[i].dice;
-		var stock0 = this.player[pn].stock;
-		var plan = [];
-		while( this.player[pn].stock > 0 ){
-			var an = this.choose_smart_area(pn);
-			if( an < 0 ) break;
-			this.adat[an].dice++;
-			this.player[pn].stock--;
-			plan.push(an);
-		}
-		for( i=0; i<this.AREA_MAX; i++ ) this.adat[i].dice = saved[i];
-		this.player[pn].stock = stock0;
-		return plan;
-	}
-
 	// Auto-battler board: every area starts with 2 dice (call after make_map)
 	this.setup_autobattler_board = function(){
 		for( var i=1; i<this.AREA_MAX; i++ ){
