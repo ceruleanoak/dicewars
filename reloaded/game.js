@@ -143,6 +143,13 @@ var Game = function(){
 	this.RED_BONUS = 100;            // attack priority per red die on the target: capturing a base destroys
 	                                 // its red dice (each is +1 supply a turn), so it outranks every other bonus
 	this.CAUTIOUS_BACK_SHARE = 0.5;  // share of a cautious player's dice placed behind the frontline	// no 2-player auto-battles
+	// Auto-battler placement (attacks stay neutral; only where dice go changes).
+	this.LEADER_SHARE = 0.4;         // a runaway leader holds over this share of all normal dice
+	this.GANG_PLACE_BONUS = 600;     // placement score: own area next to the leader that still needs dice
+	this.GANG_RED_BONUS = 300;       // ... plus this per red die on that leader area (go for its bases)
+	this.GANG_EDGE = 2;              // stop reinforcing once attack dice exceed the leader area's by this
+	this.BASE_DEFEND_BONUS = 400;    // placement score: own base that an enemy neighbour matches or beats
+	this.BASE_DEFEND_RED = 200;      // ... plus this per red die on it
 	this.last_elimination_round = 0;
 	this.last_alive = 0;            // players alive at the last check
 	this.sudden_death = false;      // autobattler: ties go to the attacker once a stall is detected
@@ -259,6 +266,15 @@ var Game = function(){
 	this.is_cautious = function( pn, sum ){
 		if( this.sudden_death ) return false;	// turtling (+3 needed) can never fire at 8v8, which is what stalls
 		return this.player[pn].dice_c/(sum||1) < 0.15 && this.player[pn].area_c < 8;
+	}
+
+	// The player clearly winning: over LEADER_SHARE of all normal dice, or -1.
+	// Needs fresh dice_c (count_players); sum = total dice.
+	this.runaway_leader = function( sum ){
+		for( var i=0; i<8; i++ ){
+			if( this.player[i].dice_c > sum*this.LEADER_SHARE ) return i;
+		}
+		return -1;
 	}
 
 	// largest group of connected areas
@@ -595,10 +611,7 @@ var Game = function(){
 			}
 		}
 		// Find a runaway leader
-		var top = -1;
-		for( i=0; i<8; i++ ){
-			if( this.player[i].dice_c > sum*2/5 ) top = i;
-		}
+		var top = this.runaway_leader(sum);
 
 		// Check if current player is in losing position (endgame turtling logic)
 		var pn = this.jun[this.ban];
@@ -1070,9 +1083,15 @@ var Game = function(){
 		}
 
 		var ab = this.mode === "autobattler";
-		if( ab && Math.random() < this.CAUTIOUS_BACK_SHARE && this.is_cautious(pn, this.count_players()) ){
-			var back = this.back_area(pn, list, main_group);
-			if( back >= 0 ) return back;
+		var leader = -1;
+		if( ab ){
+			var sum = this.count_players();
+			if( Math.random() < this.CAUTIOUS_BACK_SHARE && this.is_cautious(pn, sum) ){
+				var back = this.back_area(pn, list, main_group);
+				if( back >= 0 ) return back;
+			}
+			leader = this.runaway_leader(sum);
+			if( leader == pn || this.are_allied(pn, leader) ) leader = -1;	// nobody to gang up on
 		}
 
 		var best = -1, best_score = -1;
@@ -1082,6 +1101,7 @@ var Game = function(){
 			var an = list[k];
 			var own = this.adat[an].dice;
 			var max_enemy = -1, min_enemy = 99, best_cut = -1;
+			var gang = -1;	// auto-battler: best gang-up pull from a leader area next door
 			for( var j=1; j<this.AREA_MAX; j++ ){
 				if( this.adat[j].size == 0 ) continue;
 				if( this.adat[an].join[j] == 0 ) continue;
@@ -1094,6 +1114,11 @@ var Game = function(){
 					if( cut[j] === undefined ) cut[j] = this.cluster_cut(j);
 					if( cut[j] > best_cut ) best_cut = cut[j];
 				}
+				// Gang up on the leader: reinforce until this area clearly outguns its neighbour
+				if( owner == leader && this.attack_dice(an) <= this.adat[j].dice + this.GANG_EDGE ){
+					var pull = this.GANG_PLACE_BONUS + this.GANG_RED_BONUS*this.adat[j].red;
+					if( pull > gang ) gang = pull;
+				}
 			}
 			if( max_enemy < 0 ) continue;	// interior or only allies next door
 			any_border = true;
@@ -1104,6 +1129,9 @@ var Game = function(){
 			if( threat >= 0 ) score += 100 + threat*10;
 			if( own <= min_enemy && own+1 > min_enemy ) score += 50;
 			if( best_cut >= 0 ) score += 20 + best_cut*30;	// set up an attack on an enemy cluster
+			if( gang >= 0 ) score += gang;
+			// Defend own bases: an enemy neighbour matches or beats this base's dice
+			if( ab && this.adat[an].red > 0 && threat >= 0 ) score += this.BASE_DEFEND_BONUS + this.BASE_DEFEND_RED*this.adat[an].red;
 			if( score > best_score ){ best_score = score; best = an; }
 		}
 		if( !any_border ) best = list[Math.floor(Math.random()*list.length)];
